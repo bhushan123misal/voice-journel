@@ -1,0 +1,293 @@
+"""The App API (SPEC section 2.3). Base path /v1."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import os
+import sqlite3
+import time
+import uuid
+from contextlib import asynccontextmanager
+from datetime import date
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel
+
+from diary.api.audio_check import InvalidAudio, check_decodes_as_audio
+from diary.core import lifecycle, notes
+from diary.core.db import connect, transaction
+from diary.core.lifecycle import Outcome
+from diary.core.migrate import migrate
+from diary.core.settings import Settings, load_settings
+from diary.core.timeutil import local_date, parse_instant, to_iso, utc_now_iso, valid_timezone
+
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MIN_DURATION_MS = 500
+MAX_DURATION_MS = 30 * 60 * 1000 + 2000  # 30 minutes, with 2 seconds of slack
+CHUNK = 1024 * 1024
+
+
+class EditBody(BaseModel):
+    text: str
+
+
+def note_out(row: sqlite3.Row) -> dict:
+    """The public shape of a note. File paths are never shown."""
+    return {
+        "id": row["id"],
+        "recorded_at": row["recorded_at"],
+        "timezone": row["timezone"],
+        "local_date": row["local_date"],
+        "duration_ms": row["duration_ms"],
+        "status": row["status"],
+        "text": notes.effective_text(row),
+        "edited": row["transcript_edited"] is not None,
+        "attempts": row["attempts"],
+        "last_error": row["last_error"],
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def _fsync_dir(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _clear_incoming(settings: Settings) -> None:
+    settings.incoming_dir.mkdir(parents=True, exist_ok=True)
+    for leftover in settings.incoming_dir.iterdir():
+        leftover.unlink(missing_ok=True)
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or load_settings()
+    if len(settings.app_token) < 32:
+        raise RuntimeError("APP_TOKEN must be set to a random value of at least 32 characters")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        # One connection stays open for as long as the API runs. It applies the
+        # migrations and keeps the WAL files in place for read-only readers.
+        keeper = connect(settings.db_path)
+        migrate(keeper)
+        _clear_incoming(settings)
+        app.state.keeper = keeper
+        yield
+        keeper.close()
+
+    app = FastAPI(title="Voice diary API", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def limit_upload_size(request: Request, call_next):
+        length = request.headers.get("content-length", "")
+        if request.method == "POST" and length.isdigit() and int(length) > MAX_UPLOAD_BYTES + CHUNK:
+            return JSONResponse({"detail": "The upload is larger than 20 MB"}, status_code=413)
+        return await call_next(request)
+
+    def get_conn():
+        conn = connect(settings.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def require_token(request: Request) -> None:
+        header = request.headers.get("authorization", "")
+        scheme, _, token = header.partition(" ")
+        expected = settings.app_token.encode()
+        if scheme.lower() != "bearer" or not hmac.compare_digest(token.strip().encode(), expected):
+            raise HTTPException(401, "Missing or wrong bearer token",
+                                headers={"WWW-Authenticate": "Bearer"})
+
+    def get_or_404(conn: sqlite3.Connection, note_id: str) -> sqlite3.Row:
+        row = notes.get(conn, note_id)
+        if row is None:
+            raise HTTPException(404, "No note with this id")
+        return row
+
+    public = APIRouter(prefix="/v1")
+    private = APIRouter(prefix="/v1", dependencies=[Depends(require_token)])
+
+    @public.get("/healthz")
+    def healthz():
+        now = time.time()
+        try:
+            conn = connect(settings.db_path)
+            try:
+                oldest = conn.execute(
+                    "SELECT MIN(created_at) FROM notes WHERE status IN ('pending','transcribing')"
+                ).fetchone()[0]
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            return JSONResponse({"status": "error", "database": False}, status_code=503)
+        try:
+            heartbeat_age = round(now - settings.heartbeat_path.stat().st_mtime, 1)
+        except OSError:
+            heartbeat_age = None
+        oldest_age = None
+        if oldest is not None:
+            oldest_age = round(now - parse_instant(oldest).timestamp(), 1)
+        return {
+            "status": "ok",
+            "database": True,
+            "worker_heartbeat_age_s": heartbeat_age,
+            "oldest_unfinished_age_s": oldest_age,
+        }
+
+    @private.post("/notes")
+    def upload_note(
+        id: str = Form(),
+        recorded_at: str = Form(),
+        timezone: str = Form(),
+        duration_ms: int = Form(),
+        audio: UploadFile = File(),
+        conn: sqlite3.Connection = Depends(get_conn),
+    ):
+        # 1. Copy the upload into the data folder, hashing as it goes.
+        settings.incoming_dir.mkdir(parents=True, exist_ok=True)
+        temp = settings.incoming_dir / f"{uuid.uuid4().hex}.part"
+        digest, size = hashlib.sha256(), 0
+        try:
+            with temp.open("wb") as out:
+                while chunk := audio.file.read(CHUNK):
+                    size += len(chunk)
+                    if size > MAX_UPLOAD_BYTES:
+                        raise HTTPException(413, "The upload is larger than 20 MB")
+                    digest.update(chunk)
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            sha256 = digest.hexdigest()
+
+            # 2. Check the fields.
+            try:
+                parsed = uuid.UUID(id)
+            except ValueError:
+                raise HTTPException(422, "id must be a UUID") from None
+            note_id = str(parsed)
+            if parsed.version != 4 or note_id != id.lower():
+                raise HTTPException(422, "id must be a UUID v4 in its usual form")
+            try:
+                moment = parse_instant(recorded_at)
+            except ValueError:
+                raise HTTPException(
+                    422, "recorded_at must be an ISO 8601 time with an offset") from None
+            if not valid_timezone(timezone):
+                raise HTTPException(422, "timezone must be an IANA name such as Asia/Kolkata")
+            if not MIN_DURATION_MS <= duration_ms <= MAX_DURATION_MS:
+                raise HTTPException(422, "duration_ms must be between 500 ms and 30 minutes")
+            if size == 0:
+                raise HTTPException(400, "The audio file is empty")
+
+            # 3. Already stored? Same bytes: 200. Different bytes: 409.
+            existing = notes.get(conn, note_id)
+            if existing is None:
+                # 4. It must decode as audio.
+                try:
+                    check_decodes_as_audio(temp)
+                except InvalidAudio as error:
+                    raise HTTPException(400, str(error)) from None
+
+                # 5. Move the file into place and insert the note, under the write lock.
+                relative = f"audio/{moment:%Y}/{moment:%m}/{note_id}.m4a"
+                final = settings.data_dir / relative
+                with transaction(conn):
+                    existing = notes.get(conn, note_id)
+                    if existing is None:
+                        final.parent.mkdir(parents=True, exist_ok=True)
+                        os.replace(temp, final)
+                        try:
+                            _fsync_dir(final.parent)
+                            lifecycle.insert_pending(
+                                conn, id=note_id, recorded_at=to_iso(moment), timezone=timezone,
+                                local_date=local_date(moment, timezone), duration_ms=duration_ms,
+                                audio_path=relative, audio_bytes=size, audio_sha256=sha256,
+                                now=utc_now_iso(),
+                            )
+                        except BaseException:
+                            final.unlink(missing_ok=True)
+                            raise
+                if existing is None:
+                    # 6. Stored. The commit above is synced to disk before this answer.
+                    return JSONResponse(note_out(get_or_404(conn, note_id)), status_code=201)
+
+            if existing["audio_sha256"] == sha256:
+                return JSONResponse(note_out(existing), status_code=200)
+            raise HTTPException(409, "A note with this id already exists with different audio")
+        finally:
+            temp.unlink(missing_ok=True)
+
+    @private.get("/notes")
+    def list_notes(
+        start_date: date | None = None,
+        end_date: date | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+        conn: sqlite3.Connection = Depends(get_conn),
+    ):
+        if not 1 <= limit <= 200:
+            raise HTTPException(422, "limit must be between 1 and 200")
+        try:
+            rows, next_cursor = notes.list_notes(
+                conn,
+                start_date=start_date.isoformat() if start_date else None,
+                end_date=end_date.isoformat() if end_date else None,
+                limit=limit,
+                cursor=cursor,
+            )
+        except ValueError:
+            raise HTTPException(422, "cursor is not valid") from None
+        return {"notes": [note_out(row) for row in rows], "next_cursor": next_cursor}
+
+    @private.get("/notes/{note_id}")
+    def get_note(note_id: str, conn: sqlite3.Connection = Depends(get_conn)):
+        return note_out(get_or_404(conn, note_id))
+
+    @private.get("/notes/{note_id}/audio")
+    def get_audio(note_id: str, conn: sqlite3.Connection = Depends(get_conn)):
+        row = get_or_404(conn, note_id)
+        path = settings.data_dir / row["audio_path"]
+        if not path.is_file():
+            raise HTTPException(404, "The audio file for this note is missing")
+        return FileResponse(path, media_type="audio/mp4")
+
+    @private.patch("/notes/{note_id}")
+    def edit_note(note_id: str, body: EditBody, conn: sqlite3.Connection = Depends(get_conn)):
+        text = body.text.strip()
+        if not text:
+            raise HTTPException(422, "text must not be empty")
+        outcome = lifecycle.edit(conn, note_id, text, utc_now_iso())
+        if outcome is Outcome.NOT_FOUND:
+            raise HTTPException(404, "No note with this id")
+        if outcome is Outcome.WRONG_STATE:
+            raise HTTPException(409, "Only a done note can be edited")
+        return note_out(get_or_404(conn, note_id))
+
+    @private.delete("/notes/{note_id}", status_code=204)
+    def delete_note(note_id: str, conn: sqlite3.Connection = Depends(get_conn)):
+        audio_path = lifecycle.delete(conn, note_id)
+        if audio_path is None:
+            raise HTTPException(404, "No note with this id")
+        (settings.data_dir / audio_path).unlink(missing_ok=True)
+        return Response(status_code=204)
+
+    @private.post("/notes/{note_id}/retry")
+    def retry_note(note_id: str, conn: sqlite3.Connection = Depends(get_conn)):
+        outcome = lifecycle.retry(conn, note_id, utc_now_iso())
+        if outcome is Outcome.NOT_FOUND:
+            raise HTTPException(404, "No note with this id")
+        if outcome is Outcome.WRONG_STATE:
+            raise HTTPException(409, "Only a failed note can be retried")
+        return note_out(get_or_404(conn, note_id))
+
+    app.include_router(public)
+    app.include_router(private)
+    return app

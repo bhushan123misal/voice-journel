@@ -85,6 +85,8 @@ The spec leaves these to the build. Tell me if any should be different.
 
 **Goal:** a clip uploaded with `curl` becomes a searchable transcript.
 
+The detailed version of this phase is in [`phase-1-plan.md`](phase-1-plan.md).
+
 **1.1 Project skeleton**
 
 - A uv project in `server/` pinned to Python 3.12, with ruff and pytest.

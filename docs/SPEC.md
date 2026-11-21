@@ -256,7 +256,8 @@ my laptop.
 4. Notes in the app: list, play, edit, delete.
 5. Daily-use polish: retry, monitoring email alerts, vocabulary file, rate limits.
 6. Later: Bluetooth recorder device, more languages, Claude write tools, daily digests,
-   vector search, Android, multi-user product.
+   vector search, Android, multi-user product, a chat box in the app with an agent
+   behind it. The agent would call the Claude API and use the same three read-only tools.
 
 ## 9. Open questions (do not resolve these yourself)
 
@@ -368,3 +369,4 @@ All agreed on 2026-11-22. "Was" quotes or summarises the brief.
 22. Two limits of iOS are written into section 2. The upload retry delays run only
     while the app is open, and the quick trigger opens the app instead of recording
     behind the lock screen.
+23. A chat box in the app, with an agent behind it, is added to the Phase 6 list.
