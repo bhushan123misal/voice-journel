@@ -20,6 +20,7 @@ How to use it:
 | How I log in to the server | 10.2 | Step 1.7 |
 | Sign-in provider: GitHub or Google | 9 | Step 2.1 |
 | Which credential Claude Code uses | 10.3 | Step 2.6 |
+| Apple Developer Program ($99 a year), or reinstalling the app every 7 days | 10.9 | Step 3.2 |
 | Whether audio is kept forever | 9 | Not blocking. Until I decide, backups expire nothing |
 | What sends the monitoring emails | 10.1 | Step 5.2 |
 
@@ -28,8 +29,9 @@ How to use it:
 - AWS, or the VPS provider if I choose one.
 - A domain registrar that also hosts the DNS records.
 - GitHub, for the OAuth app that the sign-in uses.
-- A Claude plan that allows custom connectors.
-- An Apple ID, to install the app on my iPhone.
+- Claude. Every plan can add custom connectors; the free plan is limited to one.
+- Apple. A free Apple ID is enough to try the app, but its installs expire after
+  7 days. Daily use needs the Apple Developer Program, which EAS Build also requires.
 
 ### Tools on my laptop
 
@@ -39,8 +41,8 @@ Checked on 2026-11-22 (Apple Silicon Mac).
 |---|---|---|
 | git, Python, uv, Xcode command line tools | Installed | Everything |
 | Docker (Docker Desktop or similar) | Missing | Phase 1: running the server locally |
-| Node.js | Missing | Phase 3: the Expo app |
-| Xcode (the full app) | Missing | Phase 3: building the app on my laptop |
+| Node.js 22.13 or later | Missing | Phase 3: the Expo app |
+| Xcode 26.4 or later (the full app) | Missing | Phase 3: building the app on my laptop |
 
 ## Repository layout
 
@@ -65,21 +67,19 @@ The spec leaves these to the build. Tell me if any should be different.
 
 1. The data volume is a folder on the server's disk that is mounted into the
    containers. That keeps the `/data/db`-only mount and the nightly backup simple.
-2. Caddy keeps its certificates in a small volume of its own, so a restart does not
-   request new ones.
-3. The app-side Docker network has no outbound internet access. The Claude-side
-   network needs it, to reach GitHub.
-4. `notes` gets an internal row number, used only to link a note to its search entry.
-5. A clip with no speech becomes done with empty text. The app shows "(no speech)",
+2. The app-side Docker network has no outbound internet access. The Claude-side
+   network needs it, to reach GitHub and claude.ai.
+3. `notes` gets an internal row number, used only to link a note to its search entry.
+4. A clip with no speech becomes done with empty text. The app shows "(no speech)",
    and the MCP tools leave it out.
-6. `search_notes` returns a short snippet for each match, and `list_notes` shortens
+5. `search_notes` returns a short snippet for each match, and `list_notes` shortens
    very long notes. Claude calls `get_note` for the full text. This keeps every
    response under the 30,000-character cap.
-7. One upload may be at most 20 MB. A 30-minute clip is about 7 MB.
-8. `GET /healthz` needs no token and returns no note data.
-9. The Record screen shows how many clips are waiting to upload, and Settings lists
+6. One upload may be at most 20 MB. A 30-minute clip is about 7 MB.
+7. `GET /healthz` needs no token and returns no note data.
+8. The Record screen shows how many clips are waiting to upload, and Settings lists
    the parked clips.
-10. Images are built on the server from a checkout of this repository.
+9. Images are built on the server from a checkout of this repository.
 
 ## Phase 1: server core
 
@@ -173,12 +173,175 @@ The spec leaves these to the build. Tell me if any should be different.
 
 ## Phase 2: Claude connection
 
-_In progress: these steps are being checked against the current Claude and FastMCP
-documentation._
+**Goal:** Claude answers "What did I do today?" from my notes, and nobody else can.
+
+The steps were checked on 2026-11-22 against the Claude connector documentation and
+FastMCP 4.2.4.
+
+**2.1 Prove the sign-in first**
+
+This is the riskiest part of the project, so it comes before any real tool.
+
+- Create a GitHub OAuth App. Its callback URL must be exactly
+  `https://mcp.<domain>/auth/callback`.
+- Build the smallest possible FastMCP server: one dummy read-only tool, FastMCP's
+  `GitHubProvider`, and `base_url` set to `https://mcp.<domain>`. Use FastMCP 4.2.4
+  or later, because that release fixes a security bug in the sign-in code.
+- Caddy routes the whole host `mcp.<domain>` to port 8001, not only `/mcp`. The
+  sign-in pages and the metadata documents live at other paths.
+- In Claude, add a custom connector with the URL exactly `https://mcp.<domain>/mcp`
+  and sign in. Expect FastMCP's consent page first, then GitHub.
+- Call the dummy tool from Claude on the web, in the desktop app and on the phone.
+
+**2.2 Lock it to my account**
+
+- FastMCP has no allow-list, so by default any GitHub account can sign in. Add a
+  check that runs on every request and refuses any token whose GitHub user ID is
+  not ALLOWED_GITHUB_USER_ID.
+- Let FastMCP cache the GitHub account check for a few minutes. By default it calls
+  GitHub on every request.
+- Leave MCP_STATIC_TOKEN unset. If I ever set it, write a small check for it:
+  FastMCP's documentation says its built-in fixed-token check is not for production.
+
+**2.3 Keep the sign-in across restarts**
+
+- Give the MCP container its private volume (SPEC section 2.3) for FastMCP's
+  sign-in store, plus a fixed signing key and a storage encryption key.
+- Without these, Claude shows "Reconnect" after every restart of the container.
+
+**2.4 Read-only access to the database**
+
+- Mount `/data/db` read-only into the MCP container, and open SQLite in read-only mode.
+- SQLite can read a WAL database on a read-only mount only while its `-wal` and
+  `-shm` files exist. So the API and the worker each keep one connection open for
+  as long as they run, and the MCP server starts after the API.
+- If the database cannot be opened, the tool returns a clear "try again" error.
+- If this proves unreliable in testing, stop and ask me. The fallback changes the spec.
+
+**2.5 The three tools**
+
+- `list_notes`, `search_notes` and `get_note` as in SPEC section 2.3, all marked read-only.
+- They return only done notes that have text. Dates are `local_date`, and times are
+  shown in each note's own time zone.
+- Every response stays under 30,000 characters. Claude itself accepts about 150,000
+  characters per result, and Claude Code 25,000 tokens, so the cap fits both.
+- Search treats the query as plain words, so punctuation in it can never cause an error.
+- The tool descriptions tell Claude what the diary is, how dates work, and to list
+  the whole day for a question such as "What did I do today?".
+
+**2.6 Connect everything**
+
+- Claude on the web, desktop and phone all use the connector from step 2.1.
+- Claude Code: `claude mcp add --transport http <name> https://mcp.<domain>/mcp`,
+  then sign in with `/mcp`. If SPEC 10.3 settles on the fixed token instead, add
+  `--header "Authorization: Bearer <token>"`.
+
+**Done when**
+
+- [ ] In Claude on the web and on the phone, "What did I do today?" returns the
+      notes I uploaded in Phase 1.
+- [ ] A second GitHub account can finish the sign-in, but every one of its requests
+      is refused. A request with no token gets 401.
+- [ ] After a restart of the MCP container, Claude still works without a new sign-in.
+- [ ] Inside the MCP container, creating a file in `/data/db` fails, and
+      `/data/audio` does not exist.
+- [ ] Restarting the API and the worker does not leave the MCP server unable to read.
+- [ ] A long note comes back in pages, and no response is over 30,000 characters.
+- [ ] Notes recorded in two time zones on one calendar day both come back for that day.
 
 ## Phase 3: recording app
 
-_In progress: these steps are being checked against the current Expo documentation._
+**Goal:** I record on the phone, and every clip reaches the server exactly once.
+
+The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
+
+**3.1 Backups first (server)**
+
+- Create the S3 bucket: private, encrypted, versioned. Until SPEC section 9 decides
+  about keeping audio, add no rule that expires anything.
+- Let the server's EC2 instance role list the bucket and add objects, but not
+  delete them.
+- A script makes a sqlite3 `.backup` copy of notes.db, uploads it, and syncs the
+  audio folder. Cron runs it nightly and records whether it succeeded.
+- Do one restore drill: rebuild a working data folder from the bucket alone.
+
+**3.2 App skeleton**
+
+- Decide first how the app gets onto my phone (see "Decisions I owe").
+- A new Expo project on the current SDK (58 on 2026-11-22), strict TypeScript,
+  development build.
+- The four screens of SPEC section 2.2 as empty shells, with navigation.
+- Settings keeps the server address and token in Secure Store, readable after the
+  first unlock (`AFTER_FIRST_UNLOCK`). With the default setting, an upload that
+  starts while the phone is locked could not read the token.
+- A "test connection" button in Settings calls the API.
+
+**3.3 Recording**
+
+- expo-audio with the format in SPEC section 2.2. It can record straight into the
+  documents directory, so the move in the spec has nothing left to do.
+- Hold to record, release to stop, double-tap to lock. Drop clips under 500 ms. Stop
+  at 30 minutes with the recorder's built-in limit.
+- Read the duration before stopping. After the stop, iOS reports 0.
+- Turn on background recording (the plugin option and the audio mode), so a locked
+  or pocketed phone keeps recording.
+- A phone call pauses the recorder without telling the app. Watch the recorder
+  state, and when that happens, save what was recorded so far.
+- Haptics on start, stop and lock. iOS may mute haptics while the microphone is on,
+  so pair each one with a visible signal, and test on the phone.
+
+**3.4 Queue**
+
+- An expo-sqlite table with one row per clip: id (from expo-crypto), file, start
+  time, time zone (from `Intl`), duration, state, attempts, next attempt time, last error.
+- The row is written before anything else happens to the clip.
+- At every launch, reconcile: a file without a row gets a row, and a row without a
+  file is flagged.
+
+**3.5 Uploader**
+
+- expo-file-system's background upload, multipart, with the bearer token. Always
+  name the file field explicitly. The call returns normally for error statuses too,
+  so read the status code.
+- Handle the answer exactly as in SPEC section 2.2: confirm, park, or retry.
+- One upload at a time, oldest first. Start the queue after each recording, when
+  the app opens, and when the network returns.
+- iOS runs no timers for a suspended app, so the retry delays apply while the app is
+  open. An upload already handed to iOS can still finish in the background.
+- If iOS ends the app in the middle of an upload, the clip is sent again at the
+  next launch, and the server answers 200 if it already has it.
+- Optional safety net: expo-background-task lets iOS wake the app now and then to
+  continue the queue, at times iOS chooses. It is not in the spec's library list,
+  so ask me before adding it.
+
+**3.6 Field test**
+
+- A day of real use that includes airplane mode, a locked phone, a phone call
+  during a recording, and force-quitting the app during an upload.
+
+**3.7 Quick trigger**
+
+- First, a link that opens the app straight into recording. A shortcut in the iOS
+  Shortcuts app can open that link from the Action Button, with no extra code in
+  the app.
+- Then check the Lock Screen. If iOS will not put that shortcut there, the app
+  needs a control of its own: an App Intent that opens the app into recording.
+  That takes `expo-app-intents` (new, marked alpha) or `@bacons/apple-targets`.
+  Ask me before adding either.
+- Measure the time from pressing to recording.
+- Recording without opening the app is a much bigger step (SPEC 10.8). Do not
+  start it without asking me.
+
+**Done when**
+
+- [ ] A restore drill has rebuilt the server's data from the bucket.
+- [ ] 20 clips recorded in airplane mode all arrive in order after reconnecting,
+      each exactly once, and each local file is deleted only after its confirmation.
+- [ ] Force-quitting the app during an upload loses nothing and duplicates nothing.
+- [ ] A clip that the server rejects is parked, and the next clip uploads.
+- [ ] A 30-minute note recorded with the screen locked arrives complete.
+- [ ] A phone call during a recording keeps everything said before the call.
+- [ ] I have timed the quick trigger from a locked phone, and I accept the result.
 
 ## Phase 4: notes in the app
 
@@ -193,7 +356,8 @@ _In progress: these steps are being checked against the current Expo documentati
 
 **4.2 Note detail**
 
-- Play the audio from `GET /notes/{id}/audio`.
+- Play the audio from `GET /notes/{id}/audio`. expo-audio can send the bearer
+  token with that request.
 - Edit the text of a done note (`PATCH`). Delete a note in any state (`DELETE`),
   after a confirmation.
 
@@ -252,12 +416,25 @@ that the MCP server cannot write, so that item needs a redesign before any work 
 |---|---|
 | The Claude connector sign-in does not work end to end | Step 2.1, before any real tool is built |
 | Whisper is too slow, or wrong on short noisy clips | Step 1.6 |
-| A read-only mount does not work with SQLite's WAL mode | Step 2.2 |
+| A read-only mount does not work with SQLite's WAL mode | Step 2.4 |
 | iOS stops uploads when the app is in the background | Step 3.5 |
 | The lock-screen trigger cannot be built in Expo | Step 3.7 |
 
 ## Configuration and secrets
 
-Each container receives only its own rows.
+Each container receives only its own rows. The first three names come from the spec;
+the others are suggestions.
 
-_In progress: the table follows once Phase 2 is written._
+| Name | Given to | What it is |
+|---|---|---|
+| `APP_TOKEN` | API | The bearer token the app sends |
+| `ALLOWED_GITHUB_USER_ID` | MCP server | My numeric GitHub user ID |
+| `MCP_STATIC_TOKEN` | MCP server | Optional fixed token. Unset by default |
+| `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | MCP server | The GitHub OAuth App |
+| `MCP_BASE_URL` | MCP server | `https://mcp.<domain>` |
+| `JWT_SIGNING_KEY` | MCP server | Signs the tokens the MCP server issues |
+| `STORAGE_ENCRYPTION_KEY` | MCP server | Encrypts the sign-in store |
+| `WHISPER_MODEL` | Worker | small.en or base.en |
+| `DOMAIN` | Caddy | `<domain>` |
+
+The backup job has no stored secret. It uses the EC2 instance role.

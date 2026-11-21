@@ -51,7 +51,7 @@ It is single-user (just me) for now and may become a product later.
 ### 2.1 Recorder (push to talk)
 
 - Hold to record, release to stop. Double-tap locks recording for long notes.
-- A quick trigger from the lock screen starts a recording without opening the app first.
+- A quick trigger from the lock screen opens the app straight into recording.
 - For now the iPhone itself is the recorder. A dedicated Bluetooth device is future work.
 
 ### 2.2 iOS app
@@ -71,6 +71,8 @@ It is single-user (just me) for now and may become a product later.
   - **Anything else** (no connection, timeout, 5xx, 429, 401, 403, 404): retry with a
     delay doubling from 5 seconds to 5 minutes, and never give up. If the cause looks
     like wrong settings (401, 403, 404), the app also shows a warning.
+  - iOS runs no timers for an app it has suspended. The delays apply while the app
+    is open, and the queue carries on the next time the app runs.
 - Screens: Record, Settings, Notes (list by day), Note detail (play, edit, delete).
 - Edits and deletes happen only in the app.
 
@@ -103,11 +105,16 @@ Four containers plus one shared data volume:
   - `worker.heartbeat`
 
   The API and the worker mount all of `/data`. The MCP server mounts only `/data/db`,
-  read-only, so it cannot see the audio and cannot write.
+  read-only, so it cannot see the audio and cannot change any data.
 - **Docker networks:** two internal networks. One joins Caddy and the API. The other
   joins Caddy and the MCP server. The API and the MCP server cannot reach each other.
-  The worker joins neither.
+  The worker joins neither. The MCP server's network allows the outbound connections
+  listed in section 6.
 - **Nightly backup job:** a cron job on the server itself, not a container (section 4.5).
+- **Private storage:** Caddy keeps its certificates, and the MCP server keeps its
+  sign-in state, each in a small volume of its own. No other container mounts either.
+  The sign-in state is the tokens the MCP server has issued, plus GitHub's token in
+  encrypted form.
 
 ### 2.4 Claude
 
@@ -163,18 +170,34 @@ Four containers plus one shared data volume:
 
 ### 4.4 Connector sign-in (first use)
 
-_In progress: these steps are being checked against the current Claude and FastMCP
-documentation and will be corrected._
+Checked on 2026-11-22 against the Claude connector documentation, FastMCP 4.2.4 and
+the MCP specification.
 
-1. Claude calls the MCP server with no token and gets 401 with a
+1. Claude calls `https://mcp.<domain>/mcp` with no token and gets 401 with a
    WWW-Authenticate header pointing at the OAuth metadata.
-2. Claude reads the metadata from `mcp.<domain>` and starts OAuth with PKCE (S256).
-3. My browser goes to the MCP server, which sends me to GitHub to sign in.
-4. GitHub returns to `https://mcp.<domain>/auth/callback`.
-5. The MCP server returns to `https://claude.ai/api/mcp/auth_callback` and Claude
-   exchanges the code for a token.
-6. The MCP server rejects every request whose GitHub user ID is not
+2. Claude reads the metadata from `mcp.<domain>`: the protected-resource document,
+   then the authorization-server document.
+3. Claude opens the MCP server's `/authorize` page in my browser, with PKCE (S256).
+   Claude identifies itself with its published client ID, which is a URL on
+   claude.ai. The MCP server fetches that URL to check who is asking.
+4. The MCP server shows me a consent page that names Claude. I approve.
+5. The MCP server sends my browser to GitHub, where I sign in.
+6. GitHub returns to `https://mcp.<domain>/auth/callback`. The MCP server exchanges
+   GitHub's code for a GitHub token and stores it encrypted. That token never
+   leaves the server.
+7. The MCP server returns my browser to `https://claude.ai/api/mcp/auth_callback`
+   with a code of its own.
+8. Claude exchanges that code at the MCP server's `/token` for a token signed by
+   the MCP server.
+9. On every request, the MCP server checks its token, confirms the GitHub account
+   behind it, and rejects the request unless that account's user ID is
    ALLOWED_GITHUB_USER_ID.
+
+FastMCP has no allow-list of its own: any GitHub account can get through steps 1 to
+8. Step 9 is what keeps everyone else out.
+
+Claude Code signs in the same way, except that step 7 returns to a local address on
+my laptop.
 
 ### 4.5 Backup flow
 
@@ -197,11 +220,16 @@ documentation and will be corrected._
 
 - **App to API:** HTTPS, one long random bearer token (APP_TOKEN).
 - **Claude to MCP server:** HTTPS, OAuth through GitHub limited to my one account.
-  The account is checked by its numeric user ID (ALLOWED_GITHUB_USER_ID), at sign-in
-  and on every request. An optional fixed token (MCP_STATIC_TOKEN) is also accepted,
-  but only if I set it. It is off by default.
-- **MCP server to GitHub:** HTTPS with the GitHub OAuth app's client ID and secret,
-  used only during sign-in. This is the MCP server's only outbound connection.
+  The account is checked by its numeric user ID (ALLOWED_GITHUB_USER_ID) on every
+  request. The token Claude holds is issued and signed by the MCP server, with a key
+  that only the MCP container has. An optional fixed token (MCP_STATIC_TOKEN) is also
+  accepted, but only if I set it. It is off by default.
+- **MCP server to GitHub:** HTTPS. During sign-in it uses the GitHub OAuth app's
+  client ID and secret. Afterwards it uses the stored GitHub token to confirm the
+  account behind a request.
+- **MCP server to claude.ai:** HTTPS with no credential, during sign-in only, to
+  read Claude's published client details. This and GitHub are the MCP server's only
+  outbound connections.
 - **Backup job to S3:** HTTPS with the EC2 instance role.
 - The app's credential and Claude's credential are separate. Leaking one must not
   expose the other. Each container is given only its own secrets.
@@ -210,7 +238,8 @@ documentation and will be corrected._
 - The write path and the read path meet only at the data volume. Both enter through
   Caddy, which only routes by host name.
 - Audio never travels on the read path: the MCP server cannot see the audio folder.
-  Claude never touches the write path. The MCP server cannot write: its mount is read-only.
+  Claude never touches the write path. The MCP server cannot write to the data
+  volume: its mount is read-only.
 
 ## 7. Volume and cost
 
@@ -248,7 +277,11 @@ These are gaps, not decisions. Each needs an answer before the phase that uses i
 1. **What sends the monitoring emails** (Phase 5). Nothing in the design can send mail yet.
 2. **How I log in to the server to manage it.** It is a trust boundary and belongs in
    section 6 once decided.
-3. **Which credential Claude Code uses:** OAuth, or MCP_STATIC_TOKEN. The design allows both.
+3. **Which credential Claude Code uses:** OAuth, or MCP_STATIC_TOKEN. The design
+   allows both. Three facts: Claude Code can do the OAuth sign-in by itself. The
+   hosted Claude apps cannot send a fixed token for me (that option is a limited
+   beta), so MCP_STATIC_TOKEN would serve only Claude Code and scripts. And FastMCP's
+   documentation says its built-in fixed-token check should not be used in production.
 4. **When the base.en fallback is used.** Assumed: I switch to it by hand if small.en
    is too slow on the server. The speed test in Phase 1 decides.
 5. **What "retry" in Phase 5 covers.** Assumed: the retry button for failed notes in the app.
@@ -256,6 +289,13 @@ These are gaps, not decisions. Each needs an answer before the phase that uses i
    write. That is a redesign, not one more tool.
 7. **Where Caddy's certificates come from.** Caddy gets them by itself (from Let's
    Encrypt by default). The design does not describe that connection.
+8. **Recording without opening the app.** The quick trigger in section 2.1 opens the
+   app. Starting a recording behind the lock screen needs a Live Activity and
+   recording code written in Swift, because Expo cannot yet run the app's own code
+   there. Phase 3 measures whether the simple trigger is fast enough.
+9. **Costs outside the $33 a month:** the domain name, and the Apple Developer
+   Program at $99 a year. Without that membership, the app has to be reinstalled
+   every 7 days.
 
 ## 11. Changes from the original brief
 
@@ -315,5 +355,16 @@ All agreed on 2026-11-22. "Was" quotes or summarises the brief.
 
 18. expo-file-system and expo-crypto are added to the library list. The brief
     describes moving files, background upload and UUIDs, which need them.
-19. The MCP server's connection to GitHub, and its GitHub client ID and secret, are
-    written down in section 6. The OAuth sign-in in the brief already implies them.
+19. The MCP server's connections to GitHub and to claude.ai, and its GitHub client
+    ID and secret, are written down in section 6. The OAuth sign-in in the brief
+    already implies them.
+20. The sign-in steps in section 4.4 are corrected against the current
+    documentation. They now include the two metadata documents, Claude's published
+    client ID, the consent page, and a token issued by the MCP server instead of
+    GitHub's own. *Was:* six steps without these.
+21. Caddy and the MCP server each get a small private volume. Without one, Caddy
+    would request new certificates, and Claude would have to reconnect, after every
+    restart.
+22. Two limits of iOS are written into section 2. The upload retry delays run only
+    while the app is open, and the quick trigger opens the app instead of recording
+    behind the lock screen.

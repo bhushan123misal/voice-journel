@@ -9,6 +9,8 @@ How to read them:
   Claude side (the read path).
 - A dashed line, or a box marked "later", is Phase 6 work that does not exist yet.
 - `<domain>` is a placeholder until the domain name is chosen.
+- The sign-in hops appear only in diagram 3: my browser, and the MCP server reading
+  Claude's client details from claude.ai.
 - Not drawn, because the spec does not describe them yet: where Caddy gets its
   certificates, how I log in to the server, and what sends monitoring emails.
 
@@ -126,8 +128,55 @@ step 10 commits.
 
 ## 3. Read path
 
-_In progress: this diagram is being checked against the current Claude and FastMCP
-documentation._
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Me
+  participant B as My browser
+  box Anthropic's cloud
+    participant C as Claude
+  end
+  box My server
+    participant M as MCP server
+    participant DB as notes.db
+  end
+  participant G as GitHub
+
+  opt First use only: connector sign-in
+    C->>M: POST /mcp (no token)
+    M-->>C: 401 + WWW-Authenticate
+    C->>M: Read OAuth metadata
+    C->>B: Open sign-in page
+    B->>M: GET /authorize (PKCE S256)
+    M->>C: Fetch Claude's client details
+    M-->>B: Consent page
+    B->>M: I approve
+    M-->>B: Redirect to GitHub
+    B->>G: Sign in
+    G-->>B: Redirect to /auth/callback
+    B->>M: GET /auth/callback (GitHub code)
+    M->>G: Exchange code (client ID, secret)
+    M-->>B: Redirect to Claude's callback
+    B->>C: Deliver MCP server's code
+    C->>M: POST /token (code, PKCE verifier)
+    M-->>C: Token signed by MCP server
+  end
+
+  Me->>C: "What did I do today?"
+  C->>M: Call list_notes (HTTPS, OAuth token)
+  M->>G: Confirm account behind token
+  Note over M: Check ALLOWED_GITHUB_USER_ID
+  M->>DB: Read-only query
+  DB-->>M: Finished notes
+  M-->>C: Note text (max 30,000 chars)
+  C-->>Me: Answer
+```
+
+Steps 1 to 17 happen once, when I add the connector: I approve Claude on the MCP
+server's consent page and sign in at GitHub, and Claude receives a token issued by
+the MCP server, never GitHub's own. After that, every question is steps 18 to 24:
+the MCP server serves the call only if the token belongs to my GitHub user ID, and
+it returns text read from `notes.db`, never audio.
 
 ## 4. Note lifecycle
 
