@@ -1,0 +1,319 @@
+# Voice diary: specification
+
+**Status:** design agreed on 2026-11-22. No code is written yet.
+
+This file is the source of truth. `docs/architecture.md` draws this design and
+`docs/implementation-plan.md` schedules it. If either one disagrees with this file,
+this file wins.
+
+Rules for anyone, person or AI, who works from this spec:
+
+- If something is ambiguous or contradicts this file, stop and ask me.
+- Do not resolve the open questions in section 9 yourself.
+- Do not add components, ports or flows that are not described here.
+- `<domain>` is a placeholder until the domain name is chosen.
+
+## 1. What I'm building
+
+A voice diary of my day. When something happens, I hold a button, say it in a few
+seconds, and release:
+
+- "I'm at the gym."
+- "Bench 45 kg for 3 reps."
+- "Called mom."
+- "Thinking of getting a tattoo."
+- "Need to buy groceries tomorrow."
+
+Every note is saved with its time, turned into text, and kept on my own server.
+Later I look back in two ways:
+
+- **In the app:** today's notes in time order. I can play, correct or delete them.
+- **By asking Claude:** "What did I do today?", "What do I still have to do?",
+  "How has my bench press changed this month?", "When did I last call mom?"
+
+What matters most, in this order:
+
+1. **Recording is instant.** Most notes are a few seconds long and there are many
+   a day. If recording takes more than a moment, I will stop doing it.
+2. **No note is lost.** A note stays on the phone until the server confirms it has it.
+3. **Every note is a moment in time.** A note belongs to the local day and time
+   where I recorded it.
+4. **It is private.** Only I can sign in. Claude can read my notes but can never
+   change or delete them.
+
+To-dos are not stored as tasks. Claude works them out by reading the notes: "need to
+call mom" in the morning and "called mom" later means it is done.
+
+It is single-user (just me) for now and may become a product later.
+
+## 2. Components
+
+### 2.1 Recorder (push to talk)
+
+- Hold to record, release to stop. Double-tap locks recording for long notes.
+- A quick trigger from the lock screen starts a recording without opening the app first.
+- For now the iPhone itself is the recorder. A dedicated Bluetooth device is future work.
+
+### 2.2 iOS app
+
+- Expo (React Native), strict TypeScript, development build.
+- Libraries: expo-audio (record and play), expo-sqlite (upload queue),
+  expo-secure-store (server address and token), expo-haptics,
+  expo-file-system (move the clip, background upload), expo-crypto (note ids).
+- Records AAC in .m4a, mono, 16 kHz, 32 kbps. Minimum clip 500 ms, maximum 30 minutes.
+- On stop: moves the file to the documents directory, inserts a queue row
+  (UUID v4 id, start time, IANA time zone, duration), then uploads.
+- Upload queue: one clip at a time, oldest first, background transfer.
+  - **201 or 200:** the server has the clip. Only now is the local file deleted.
+  - **400, 409, 413, 415 or 422:** the server will never accept this clip as it is.
+    The app parks it: it keeps the file, marks the clip rejected, shows it to me, and
+    moves on to the next clip. I can retry or discard a parked clip.
+  - **Anything else** (no connection, timeout, 5xx, 429, 401, 403, 404): retry with a
+    delay doubling from 5 seconds to 5 minutes, and never give up. If the cause looks
+    like wrong settings (401, 403, 404), the app also shows a warning.
+- Screens: Record, Settings, Notes (list by day), Note detail (play, edit, delete).
+- Edits and deletes happen only in the app.
+
+### 2.3 Server
+
+One EC2 t4g.medium (4 GB), Ubuntu 24.04 ARM, 30 GB encrypted disk, Docker Compose.
+Four containers plus one shared data volume:
+
+- **Caddy:** the only container with public ports (80, 443). Handles HTTPS
+  certificates. Routes `api.<domain>` to the App API and `mcp.<domain>` to the MCP server.
+- **App API:** Python 3.12, FastAPI, internal port 8000. Base URL
+  `https://api.<domain>/v1`. Endpoints: `GET /healthz`, `POST /notes`,
+  `GET /notes/{id}`, `GET /notes`, `GET /notes/{id}/audio`, `PATCH /notes/{id}`,
+  `DELETE /notes/{id}`, `POST /notes/{id}/retry`. Applies database migrations at start.
+- **Transcription worker:** faster-whisper, model small.en, 8-bit on CPU (fallback
+  base.en). One job at a time. Its voice filter is on, so silence is skipped.
+  No network at all: the container joins no Docker network, and the model is built
+  into its image.
+- **MCP server:** FastMCP for Python, HTTP transport at `/mcp`, internal port 8001.
+  Public URL `https://mcp.<domain>/mcp`. Three read-only tools:
+  `list_notes(start_date, end_date, cursor)`,
+  `search_notes(query, start_date, end_date, limit)`, `get_note(id, cursor)`.
+  Opens the database in read-only mode. Returns only finished notes. Dates and times
+  are local to the place where each note was recorded. Responses are capped at
+  30,000 characters and paged with a cursor; the cursor on `get_note` pages through
+  one long note.
+- **Data volume** at `/data`:
+  - `db/notes.db` (SQLite, WAL mode)
+  - `audio/YYYY/MM/<id>.m4a`
+  - `worker.heartbeat`
+
+  The API and the worker mount all of `/data`. The MCP server mounts only `/data/db`,
+  read-only, so it cannot see the audio and cannot write.
+- **Docker networks:** two internal networks. One joins Caddy and the API. The other
+  joins Caddy and the MCP server. The API and the MCP server cannot reach each other.
+  The worker joins neither.
+- **Nightly backup job:** a cron job on the server itself, not a container (section 4.5).
+
+### 2.4 Claude
+
+- Uses the MCP server as a custom connector added by URL.
+- Claude on web, desktop and mobile reaches the MCP server from Anthropic's cloud,
+  not from my device. Claude Code on my laptop connects to it directly.
+
+### 2.5 External services
+
+- **GitHub:** identity provider for the connector's OAuth sign-in.
+- **S3 bucket:** private, encrypted, versioned. Receives nightly backups.
+
+## 3. Data model (summary)
+
+- Table `notes`: id, recorded_at (UTC), timezone, local_date, duration_ms, audio_path,
+  audio_bytes, audio_sha256, status, transcript_original, transcript_edited, model,
+  attempts, last_error, claimed_at, created_at, updated_at.
+- `local_date` is the calendar date at the place of recording. It is worked out from
+  recorded_at and timezone when the note is stored. The app's day list and Claude's
+  date filters both use it.
+- Table `notes_fts`: SQLite FTS5 full-text index, one row per note. It matches word
+  forms, so "bench" also finds "benched" and "benching".
+- Effective text = the edited transcript if one exists, otherwise the original.
+  The app, the search index and Claude all use the effective text.
+
+## 4. Data flows
+
+### 4.1 Write path
+
+1. I record a clip. The app saves it locally and queues it.
+2. The app sends `POST /v1/notes` (multipart) over HTTPS with the bearer APP_TOKEN.
+3. The API hashes the file, checks it decodes as audio, stores it under `/data/audio`,
+   and inserts a note with status pending.
+   201 = stored. 200 = same id and same bytes already stored. 409 = same id, different bytes.
+4. The worker claims the oldest pending note atomically, sets transcribing, and adds
+   one to attempts.
+5. On success it saves the transcript, sets done, and updates the search index in one
+   transaction. The save applies only if the note still exists and is still
+   transcribing, so a note I deleted in the meantime stays deleted.
+
+### 4.2 Read path
+
+1. I ask Claude a question about my notes.
+2. Claude calls a tool on `https://mcp.<domain>/mcp` over HTTPS with an OAuth bearer token.
+3. The MCP server reads from notes.db (read-only) and returns note text.
+4. Claude answers from that text.
+
+### 4.3 Edit path
+
+- The app sends `PATCH /v1/notes/{id}`. The API sets transcript_edited and updates the
+  search index. Claude then sees the corrected text.
+- `DELETE` removes the row, the search entry and the audio file.
+
+### 4.4 Connector sign-in (first use)
+
+_In progress: these steps are being checked against the current Claude and FastMCP
+documentation and will be corrected._
+
+1. Claude calls the MCP server with no token and gets 401 with a
+   WWW-Authenticate header pointing at the OAuth metadata.
+2. Claude reads the metadata from `mcp.<domain>` and starts OAuth with PKCE (S256).
+3. My browser goes to the MCP server, which sends me to GitHub to sign in.
+4. GitHub returns to `https://mcp.<domain>/auth/callback`.
+5. The MCP server returns to `https://claude.ai/api/mcp/auth_callback` and Claude
+   exchanges the code for a token.
+6. The MCP server rejects every request whose GitHub user ID is not
+   ALLOWED_GITHUB_USER_ID.
+
+### 4.5 Backup flow
+
+- Nightly, a cron job on the server makes a sqlite3 `.backup` copy of notes.db and
+  syncs that copy and the audio folder to the S3 bucket.
+- It signs in to AWS with the server's EC2 instance role, so no AWS keys are stored.
+
+## 5. Note lifecycle
+
+- pending -> transcribing -> done
+- The worker adds one to attempts when it claims a note.
+- An error returns the note to pending. If that was its third attempt, it becomes
+  failed instead.
+- When the worker starts, any note still in transcribing was abandoned by a crash.
+  It is treated like an error: back to pending, or failed on the third attempt.
+- failed -> pending through `POST /notes/{id}/retry`, which sets attempts back to 0.
+- Edits are allowed only on done notes. Deletes are allowed in any state.
+
+## 6. Trust boundaries and credentials
+
+- **App to API:** HTTPS, one long random bearer token (APP_TOKEN).
+- **Claude to MCP server:** HTTPS, OAuth through GitHub limited to my one account.
+  The account is checked by its numeric user ID (ALLOWED_GITHUB_USER_ID), at sign-in
+  and on every request. An optional fixed token (MCP_STATIC_TOKEN) is also accepted,
+  but only if I set it. It is off by default.
+- **MCP server to GitHub:** HTTPS with the GitHub OAuth app's client ID and secret,
+  used only during sign-in. This is the MCP server's only outbound connection.
+- **Backup job to S3:** HTTPS with the EC2 instance role.
+- The app's credential and Claude's credential are separate. Leaking one must not
+  expose the other. Each container is given only its own secrets.
+- Caddy is the only container with public ports. The API and the MCP server each
+  listen only on their own internal Docker network. The worker has no network.
+- The write path and the read path meet only at the data volume. Both enter through
+  Caddy, which only routes by host name.
+- Audio never travels on the read path: the MCP server cannot see the audio folder.
+  Claude never touches the write path. The MCP server cannot write: its mount is read-only.
+
+## 7. Volume and cost
+
+- I expect over 30 minutes of audio a day. Plan for 60. Audio is about 0.25 MB a minute.
+- Running cost is about $33 a month.
+
+## 8. Build phases
+
+1. Server core: API upload, worker, database.
+2. Claude connection: MCP server, OAuth, connector.
+3. Recording app: record, queue, upload. Nightly backups must be running before I
+   rely on the app, because from here on the phone deletes its own copies. The quick
+   trigger from the lock screen comes right after recording works.
+4. Notes in the app: list, play, edit, delete.
+5. Daily-use polish: retry, monitoring email alerts, vocabulary file, rate limits.
+6. Later: Bluetooth recorder device, more languages, Claude write tools, daily digests,
+   vector search, Android, multi-user product.
+
+## 9. Open questions (do not resolve these yourself)
+
+- **Connector sign-in provider:** GitHub is assumed. Google is the alternative.
+- **Domain name** is not chosen yet. Use `<domain>` as a placeholder.
+- **AWS versus a cheaper VPS** with the same Docker setup. One thing depends on it:
+  the EC2 instance role exists only on AWS. On a VPS the backup job would need a
+  stored access key that can write only to the backup bucket.
+- **Whether audio is kept forever.** Two facts bear on it:
+  - 60 minutes a day is about 5 GB a year, so the 30 GB disk lasts roughly 4 years.
+  - A versioned bucket keeps deleted audio and old database copies until a rule
+    expires them. Deleting a note in the app does not remove it from the backups.
+
+## 10. Not settled yet
+
+These are gaps, not decisions. Each needs an answer before the phase that uses it.
+
+1. **What sends the monitoring emails** (Phase 5). Nothing in the design can send mail yet.
+2. **How I log in to the server to manage it.** It is a trust boundary and belongs in
+   section 6 once decided.
+3. **Which credential Claude Code uses:** OAuth, or MCP_STATIC_TOKEN. The design allows both.
+4. **When the base.en fallback is used.** Assumed: I switch to it by hand if small.en
+   is too slow on the server. The speed test in Phase 1 decides.
+5. **What "retry" in Phase 5 covers.** Assumed: the retry button for failed notes in the app.
+6. **Claude write tools (Phase 6)** would break the rule that the MCP server cannot
+   write. That is a redesign, not one more tool.
+7. **Where Caddy's certificates come from.** Caddy gets them by itself (from Let's
+   Encrypt by default). The design does not describe that connection.
+
+## 11. Changes from the original brief
+
+All agreed on 2026-11-22. "Was" quotes or summarises the brief.
+
+**Use case**
+
+1. Section 1 is rewritten around a diary of my day. *Was:* "I hold a button, speak a
+   short note, and release. Later I ask Claude to summarize my notes or answer
+   questions about them."
+
+**Reliability**
+
+2. Clips the server permanently rejects are parked, so they no longer block the
+   queue. *Was:* every failure was retried forever, one clip at a time.
+3. The worker resets every note still in transcribing when it starts. *Was:* only
+   notes "stuck in transcribing for over 15 minutes". With one worker, any such note
+   is abandoned, however recent.
+4. An attempt is counted when the worker claims a note, so crashes count too.
+   *Was:* "An error returns the note to pending and adds one to attempts."
+5. Retry sets attempts back to 0. *Was:* not stated.
+6. The worker's final save applies only if the note is still transcribing.
+   *Was:* not stated; a note deleted mid-transcription could leave a search entry behind.
+7. `get_note` takes a cursor. *Was:* `get_note(id)`. A 30-minute note can reach the
+   30,000-character cap by itself.
+
+**Security**
+
+8. The allowed GitHub account is identified by numeric user ID. *Was:*
+   ALLOWED_GITHUB_LOGIN (a username, which can be renamed and then taken by someone else).
+9. MCP_STATIC_TOKEN is off unless set. *Was:* "optional"; now stated outright.
+10. The MCP server mounts only `/data/db`, read-only, and notes.db moved to
+    `/data/db/notes.db`. *Was:* the whole of `/data` mounted in all three Python
+    containers, with notes.db at `/data/notes.db`.
+
+**Diary behaviour**
+
+11. Dates and times are local to where each note was recorded, and `local_date` is
+    added to the notes table. *Was:* "times in my home time zone".
+12. Search matches word forms. *Was:* not stated.
+13. The worker's voice filter is on. *Was:* not stated.
+14. The quick trigger from the lock screen moved from Phase 5 to Phase 3.
+
+**Backups**
+
+15. Backups are run by a cron job on the server with the EC2 instance role.
+    *Was:* not stated who runs them or with which credential.
+16. Backups moved from Phase 5 to Phase 3.
+
+**Networks**
+
+17. Two internal Docker networks instead of one, and the worker on none.
+    *Was:* one internal network, with the worker described both as on it and as
+    having "no network exposure at all".
+
+**Needed to make the brief work**
+
+18. expo-file-system and expo-crypto are added to the library list. The brief
+    describes moving files, background upload and UUIDs, which need them.
+19. The MCP server's connection to GitHub, and its GitHub client ID and secret, are
+    written down in section 6. The OAuth sign-in in the brief already implies them.
