@@ -1,0 +1,84 @@
+# Voice diary app
+
+The iPhone app of SPEC section 2.2: Expo SDK 58 (React Native 0.88), strict
+TypeScript, development build. Four screens:
+
+| Screen | What it does |
+|---|---|
+| Record | Hold to record, release to stop. Double-tap to keep recording hands-free, then tap to stop. Shows how many clips are waiting to upload. |
+| Notes | Notes by day, newest day first, each day in order. Clips still on the phone are in the list too. Pull to refresh; older days load as you scroll. |
+| Note detail | Play the audio, correct the text, delete the note, or retry a failed transcription. For a clip still on the phone: send it again or discard it. |
+| Settings | The server address and token (kept in the iOS keychain), a connection test, and the clips the server refused. |
+
+## How a clip gets to the server
+
+1. Recording starts: a queue row (id, start time, time zone) is written first, then
+   expo-audio records AAC, mono, 16 kHz, 32 kbps straight into
+   `<documents>/ExpoAudio/<id>.m4a`. Clips under 500 ms are dropped, and recording
+   stops by itself at 30 minutes.
+2. Recording stops: the row gets the length and joins the queue.
+3. The queue sends one clip at a time, oldest first, with iOS's background transfer.
+   - 201 or 200: the server has it. The row goes, then the file.
+   - 400, 409, 413, 415 or 422: the clip is parked. The file stays, Settings lists
+     it, and the next clip goes.
+   - Anything else: it tries again after 5 s, 10 s, 20 s … up to 5 minutes, and never
+     gives up. A clip waiting for a retry holds back the clips behind it, so they
+     arrive in order. 401, 403 and 404 also show a warning about the settings.
+4. At every launch the rows and files are compared: a file without a row gets one,
+   a row without a file is flagged, and a recording cut off by the app stopping is
+   queued.
+
+The queue runs after each recording, when the app starts, and when it comes back to
+the front. iOS runs no timers for a suspended app, so retry delays only count while
+the app is open. An upload already handed to iOS can finish in the background; if iOS
+ends the app first, the clip is sent again and the server answers 200.
+
+## Work on it
+
+Node 24. The Mac has no Node, so these run in Docker from the repository root:
+
+```sh
+docker run --rm -v "$PWD/app":/app -w /app node:24-trixie-slim sh -c 'npm ci && npx tsc --noEmit && npx eslint src && npx jest'
+```
+
+With Node installed: `npm ci`, then `npm run check` (types and tests) and `npx eslint src`.
+Always add libraries with `npx expo install <package>`, so the versions match SDK 58.
+
+## Put it on the iPhone
+
+It needs a development build, because expo-audio's background recording, the
+background upload and the keychain are native code. Two ways, and the choice is
+still open (implementation plan, "Decisions I owe"):
+
+- **Xcode on a Mac, free Apple ID:** `npx expo run:ios --device`. The install expires
+  after 7 days.
+- **Apple Developer Program ($99 a year) and EAS:** `npx eas-cli@latest build
+  --profile development --platform ios`, then install it from the link. Daily use
+  needs this.
+
+The bundle identifier is `dev.voicediary.personal` in `app.json`. Change it if Apple
+says it is taken.
+
+Then, in the app's Settings: the address `https://api.<domain>` and the `APP_TOKEN`
+from the server's `deploy/api.env`. Press "Test connection", then "Save".
+
+## Quick trigger
+
+`voicediary://record` opens the app and starts a hands-free recording (step 3.7):
+
+1. In the Shortcuts app, make a shortcut with one action, "Open URLs", set to
+   `voicediary://record`.
+2. In the iOS Settings app, under Action Button, choose "Shortcut" and pick it.
+
+A Lock Screen button of its own needs an App Intent, which takes `expo-app-intents`
+or `@bacons/apple-targets`. The plan says to ask before adding either, so it is not
+built.
+
+## Not built, and why
+
+- **Starting the queue the moment the network returns** needs a network library
+  such as `expo-network`, which is not in the spec's library list. The queue instead
+  runs when the app comes to the front, and its retries continue while it is open.
+- **Waking the app in the background** (`expo-background-task`) is optional in the
+  plan and also not in the list.
+- **Navigation** is plain React state, because no navigation library is in the list.

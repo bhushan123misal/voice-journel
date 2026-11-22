@@ -29,8 +29,8 @@ database, and the Claude side never sees audio.
 | Design | Spec, architecture diagrams, implementation plan | Done |
 | 1 | Server core: database, API, transcription worker | In progress. Steps 1.1 to 1.5 are merged (PRs #1 and #2): the server runs in containers behind Caddy. Left: the speed test (1.6) and the first deploy (1.7), which need an AWS account and the deploy decisions |
 | 2 | Claude connection: MCP server, GitHub sign-in | Built and checked on the laptop. Signing in from Claude needs the real server and a GitHub OAuth App |
-| 3 | Recording app, upload queue, backups | Planned |
-| 4 | Notes in the app: list, play, edit, delete | Planned |
+| 3 | Recording app, upload queue, backups | Built and tested without a phone. Needs a development build on the iPhone, the S3 bucket and a field test |
+| 4 | Notes in the app: list, play, edit, delete | Built with Phase 3. The check against Claude needs the phone |
 | 5 | Daily-use polish | Planned |
 
 ## Documents
@@ -48,14 +48,14 @@ server/     Python 3.12 server: shared core, App API, transcription worker,
             MCP server (see server/README.md)
 deploy/     Docker Compose, Caddy and one env example per container
             (see deploy/README.md)
-app/        Expo iPhone app (Phase 3)
+app/        Expo iPhone app (see app/README.md)
 .github/    the test workflow and the Claude review workflow
 ```
 
 ## Tests and reviews
 
-Every pull request runs the server's lint and fast tests
-([`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
+Every pull request runs the server's lint and fast tests, the backup test, and the
+app's typecheck, lint and tests ([`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
 
 Every pull request is reviewed by Claude through GitHub Actions
 ([`.github/workflows/claude-code-review.yml`](.github/workflows/claude-code-review.yml)).
