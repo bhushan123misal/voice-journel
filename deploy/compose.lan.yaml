@@ -1,0 +1,8 @@
+# Laptop trial only, added on top of compose.yaml by deploy/lan.sh: Caddy also serves
+# the API at https://$LAN_IP for a phone on the same Wi-Fi. Never used on the server.
+services:
+  caddy:
+    environment:
+      LAN_IP: ${LAN_IP:?run deploy/lan.sh, which sets LAN_IP}
+    volumes:
+      - ./Caddyfile.lan:/etc/caddy/Caddyfile:ro

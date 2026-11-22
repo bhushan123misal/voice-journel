@@ -1,0 +1,34 @@
+# Laptop trial only (deploy/lan.sh): the same sites as Caddyfile, plus the API at
+# https://<the Mac's Wi-Fi address>, so a phone on the same network can reach it.
+# The certificate comes from Caddy's own authority, which I install on the phone once.
+# Never used on the server.
+
+{
+	servers {
+		protocols h1 h2
+	}
+	# A client that connects by IP address sends no name; use the address instead.
+	default_sni {$LAN_IP}
+}
+
+api.{$DOMAIN} {
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy api:8000
+}
+
+mcp.{$DOMAIN} {
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy mcp:8001
+}
+
+https://{$LAN_IP} {
+	tls internal
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy api:8000
+}

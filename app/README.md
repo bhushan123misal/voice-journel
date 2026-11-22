@@ -46,6 +46,27 @@ docker run --rm -v "$PWD/app":/app -w /app node:24-trixie-slim sh -c 'npm ci && 
 With Node installed: `npm ci`, then `npm run check` (types and tests) and `npx eslint src`.
 Always add libraries with `npx expo install <package>`, so the versions match SDK 58.
 
+## Try it on the iPhone with the laptop as the server
+
+No Xcode, no Apple account and no cloud server: the free Expo Go app on the iPhone,
+and the server running in Docker on the Mac. The phone must be on the same Wi-Fi.
+
+1. `deploy/lan.sh` from the repository root. It lets Caddy also answer at
+   `https://<the Mac's Wi-Fi address>` and prints the address and the token.
+2. Once, on the iPhone: AirDrop `deploy/lan/caddy-root.crt` to it and install the
+   profile (Settings, "Profile Downloaded"). Then Settings, General, About, Certificate
+   Trust Settings: turn on full trust for "Caddy Local Authority". Without this, the app
+   cannot reach the server over HTTPS.
+3. Install Expo Go from the App Store.
+4. `app/scripts/expo-go.sh`, then scan the QR code with the iPhone's camera.
+5. In the app's Settings: the address and token from step 1, "Test connection", "Save".
+   Then record.
+
+`deploy/lan.sh off` puts Caddy back to normal. Expo Go cannot record with the screen
+locked and does not open `voicediary://` links; the real build below can. If the phone
+cannot reach the Mac (some office networks block devices from seeing each other), join
+the Mac to the iPhone's hotspot and run both scripts again.
+
 ## Put it on the iPhone
 
 It needs a development build, because expo-audio's background recording, the
