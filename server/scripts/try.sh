@@ -55,7 +55,7 @@ fi
 
 echo
 echo "Today's notes:"
-TODAY="$(date +%Y-%m-%d)"
+TODAY="$(TZ="$TIMEZONE" date +%Y-%m-%d)"  # the day where the note was recorded (rule 5)
 curl -s "$BASE_URL/notes?start_date=$TODAY&end_date=$TODAY" -H "$AUTH" | python3 -c '
 import json, sys
 from datetime import datetime
