@@ -20,7 +20,17 @@ WHISPER_MODEL_DIR=.models uv run pytest -m slow   # the real model on a test cli
 uv run ruff check .
 ```
 
-## Run on the laptop
+## Try it on the laptop
+
+```sh
+scripts/dev.sh                          # terminal 1: starts the API and the worker
+scripts/try.sh path/to/a-recording.m4a  # terminal 2: uploads it and prints the transcript
+```
+
+`dev.sh` downloads the model on its first run and keeps notes in `.localdata` between
+runs. Ctrl+C stops it.
+
+## Run the parts by hand
 
 Use two terminals. Both read the same settings.
 
