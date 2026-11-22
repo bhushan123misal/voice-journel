@@ -10,28 +10,33 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 from diary.core import lifecycle
 from diary.core.db import connect
 from diary.core.migrate import schema_version
 from diary.core.settings import Settings, load_settings
 from diary.core.timeutil import utc_now_iso
-from diary.worker.transcriber import Transcriber
+from diary.worker.transcriber import StopRequested, Transcriber
+
+__all__ = ["StopRequested", "Worker", "main", "write_heartbeat"]
 
 log = logging.getLogger("diary.worker")
 
 IDLE_SECONDS = 2.0
 HEARTBEAT_SECONDS = 10.0
-
-
-class StopRequested(Exception):
-    """Raised inside a job when the worker is told to stop."""
+T = TypeVar("T")
 
 
 def write_heartbeat(path: Path) -> None:
     temp = path.with_suffix(".tmp")
     temp.write_text(utc_now_iso())
     os.replace(temp, path)
+
+
+def public_error(error: BaseException) -> str:
+    """The error text stored on the note and shown by the API. It never contains paths."""
+    return f"Transcription failed ({type(error).__name__}). The worker log has the details."
 
 
 class Worker:
@@ -41,42 +46,61 @@ class Worker:
         transcriber: Transcriber,
         conn: sqlite3.Connection,
         now: Callable[[], str] = utc_now_iso,
+        stop: threading.Event | None = None,
     ) -> None:
         self.settings = settings
         self.transcriber = transcriber
         self.conn = conn
         self.now = now
-        self.stop = threading.Event()
-        self.current_id: str | None = None
+        self.stop = stop or threading.Event()
+        self.db_attempts = 5
+        self.db_retry_delay = 2.0
+
+    def _db(self, operation: Callable[..., T], *args) -> T:
+        """Run one lifecycle move, retrying while the database is locked or busy.
+
+        If it still fails, the error ends the worker. Docker restarts it, and the
+        reset at start puts any half-done note back in the queue.
+        """
+        for attempt in range(1, self.db_attempts + 1):
+            try:
+                return operation(*args)
+            except sqlite3.OperationalError:
+                if attempt == self.db_attempts:
+                    raise
+                log.warning("database busy, retrying (%d/%d)", attempt, self.db_attempts)
+                time.sleep(self.db_retry_delay)
+        raise AssertionError("unreachable")
 
     def start(self) -> int:
         """Notes still transcribing were abandoned by a crash. Put them back."""
-        count = lifecycle.reset_at_start(self.conn, self.now())
+        count = self._db(lifecycle.reset_at_start, self.conn, self.now())
         if count:
             log.warning("reset %d note(s) left in transcribing", count)
         return count
 
     def run_once(self) -> bool:
         """Claim one note and transcribe it. Returns False if there was nothing to do."""
-        note = lifecycle.claim(self.conn, self.now())
+        note = self._db(lifecycle.claim, self.conn, self.now())
         if note is None:
             return False
         note_id = note["id"]
-        self.current_id = note_id
         try:
-            text = self.transcriber.transcribe(self.settings.data_dir / note["audio_path"])
+            text = self.transcriber.transcribe(
+                self.settings.data_dir / note["audio_path"], self.stop.is_set
+            )
         except StopRequested:
-            lifecycle.release(self.conn, note_id, self.now())
-            log.info("released %s on stop", note_id)
+            # SPEC section 5 treats an abandoned job like an error: the attempt counts.
+            status = self._db(lifecycle.fail, self.conn, note_id, lifecycle.ABANDONED, self.now())
+            log.info("stopped during %s; it is now %s", note_id, status)
             raise
         except Exception as error:
-            status = lifecycle.fail(self.conn, note_id, f"{type(error).__name__}: {error}",
-                                    self.now())
-            log.exception("transcription of %s failed; now %s", note_id, status)
+            log.exception("transcription of %s failed", note_id)
+            status = self._db(lifecycle.fail, self.conn, note_id, public_error(error), self.now())
+            log.info("%s is now %s", note_id, status)
             return True
-        finally:
-            self.current_id = None
-        saved = lifecycle.finish(self.conn, note_id, text, self.transcriber.name, self.now())
+        saved = self._db(lifecycle.finish, self.conn, note_id, text, self.transcriber.name,
+                         self.now())
         log.info("%s %s (attempt %d)", note_id, "done" if saved else "was deleted meanwhile",
                  note["attempts"])
         return True
@@ -91,10 +115,9 @@ class Worker:
                 break
 
     def request_stop(self, *_args) -> None:
-        """Signal handler. Interrupts the current job so its note can be released."""
+        """Signal handler. It only sets the stop flag, which the transcriber checks
+        between segments; it never interrupts the worker mid-step."""
         self.stop.set()
-        if self.current_id is not None:
-            raise StopRequested
 
 
 def wait_for_schema(settings: Settings, stop: threading.Event) -> sqlite3.Connection | None:
@@ -126,20 +149,16 @@ def main() -> None:
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
 
-    conn = wait_for_schema(settings, stop)
-    if conn is None:
-        return
-
     from diary.worker.transcriber import WhisperTranscriber
 
     started = time.monotonic()
-    transcriber = WhisperTranscriber(settings)
+    transcriber = WhisperTranscriber(settings)  # fails clearly if the model is not on disk
     log.info("model %s loaded in %.1f s", transcriber.name, time.monotonic() - started)
 
-    worker = Worker(settings, transcriber, conn)
-    worker.stop = stop
-    signal.signal(signal.SIGTERM, worker.request_stop)
-    signal.signal(signal.SIGINT, worker.request_stop)
+    conn = wait_for_schema(settings, stop)
+    if conn is None:
+        return
+    worker = Worker(settings, transcriber, conn, stop=stop)
     threading.Thread(target=heartbeat_loop, args=(settings.heartbeat_path, stop),
                      daemon=True).start()
     try:

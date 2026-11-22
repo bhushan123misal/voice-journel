@@ -24,4 +24,5 @@ def check_decodes_as_audio(path: Path) -> None:
     except InvalidAudio:
         raise
     except Exception as error:  # PyAV raises many error types for broken input
-        raise InvalidAudio(f"the file does not decode as audio: {error}") from error
+        # PyAV's message names the temporary file, so it is not passed on.
+        raise InvalidAudio("the file does not decode as audio") from error

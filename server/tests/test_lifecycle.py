@@ -81,14 +81,6 @@ def test_reset_at_start_counts_like_an_error(conn, add_note):
     assert status(conn, note_id) == "failed"
 
 
-def test_release_gives_the_attempt_back(conn, add_note):
-    note_id = add_note()
-    lifecycle.claim(conn, NOW)
-    assert lifecycle.release(conn, note_id, NOW) is True
-    row = notes.get(conn, note_id)
-    assert (row["status"], row["attempts"]) == ("pending", 0)
-
-
 def test_finish_after_delete_changes_nothing(conn, add_note):
     note_id = add_note()
     lifecycle.claim(conn, NOW)

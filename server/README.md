@@ -46,5 +46,5 @@ APP_TOKEN="$APP_TOKEN" scripts/e2e.sh
 | `DIARY_DATA_DIR` | API, worker | The data folder. Default `/data` |
 | `APP_TOKEN` | API | The bearer token the app sends. At least 32 characters |
 | `WHISPER_MODEL` | Worker | `small.en` (default) or `base.en` |
-| `WHISPER_MODEL_DIR` | Worker | Folder that holds the downloaded models |
+| `WHISPER_MODEL_DIR` | Worker | Folder that holds the downloaded models. Required: the worker never downloads one |
 | `WHISPER_THREADS` | Worker | CPU threads for transcription. Default 2 |

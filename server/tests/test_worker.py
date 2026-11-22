@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import sqlite3
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from diary.core import lifecycle, notes
+from diary.worker import transcriber as transcriber_module
 from diary.worker.main import StopRequested, Worker, write_heartbeat
 
 from .conftest import FIXTURES
@@ -20,10 +23,12 @@ class FakeTranscriber:
         self.before = before
         self.seen: list[Path] = []
 
-    def transcribe(self, audio: Path) -> str:
+    def transcribe(self, audio: Path, should_stop=lambda: False) -> str:
         self.seen.append(audio)
         if self.before:
             self.before()
+        if should_stop():
+            raise StopRequested
         if isinstance(self.result, BaseException):
             raise self.result
         return self.result
@@ -55,7 +60,8 @@ def test_error_requeues_then_fails_on_the_third_attempt(settings, conn, add_note
         assert worker.run_once() is True
         assert notes.get(conn, note_id)["status"] == expected
     row = notes.get(conn, note_id)
-    assert (row["attempts"], row["last_error"]) == (3, "RuntimeError: bad audio")
+    assert row["attempts"] == 3
+    assert row["last_error"].startswith("Transcription failed (RuntimeError)")
     assert worker.run_once() is False
 
 
@@ -74,15 +80,6 @@ def test_start_resets_abandoned_notes(settings, conn, add_note):
     assert worker.start() == 1
     row = notes.get(conn, note_id)
     assert (row["status"], row["attempts"]) == ("pending", 1)
-
-
-def test_stop_during_a_job_releases_the_note(settings, conn, add_note):
-    note_id = add_note()
-    worker = make_worker(settings, conn, FakeTranscriber(result=StopRequested()))
-    with pytest.raises(StopRequested):
-        worker.run_once()
-    row = notes.get(conn, note_id)
-    assert (row["status"], row["attempts"]) == ("pending", 0)
 
 
 def test_oldest_note_goes_first(settings, conn, add_note):
@@ -105,7 +102,63 @@ def test_real_model_hears_the_bench_clip():
     from diary.core.settings import load_settings
     from diary.worker.transcriber import WhisperTranscriber
 
-    text = WhisperTranscriber(load_settings()).transcribe(FIXTURES / "bench.m4a").lower()
+    text = WhisperTranscriber(load_settings()).transcribe(
+        FIXTURES / "bench.m4a", lambda: False).lower()
     assert "bench" in text
     assert "reps" in text
     assert "45" in text or "forty" in text
+
+
+# --- Edge cases found by the PR #1 reviews ---------------------------------------------------
+
+
+
+def test_stop_signal_handler_never_raises(settings, conn):
+    worker = make_worker(settings, conn, FakeTranscriber())
+    worker.request_stop()
+    assert worker.stop.is_set()
+
+
+def test_stop_during_a_job_counts_like_an_error(settings, conn, add_note):
+    note_id = add_note()
+    worker = make_worker(settings, conn, FakeTranscriber())
+    worker.transcriber.before = worker.request_stop
+    with pytest.raises(StopRequested):
+        worker.run_once()
+    row = notes.get(conn, note_id)
+    assert (row["status"], row["attempts"], row["last_error"]) == (
+        "pending", 1, lifecycle.ABANDONED)
+
+
+def test_a_locked_database_does_not_lose_the_transcript(settings, conn, add_note, monkeypatch):
+    note_id = add_note()
+    real_finish, calls = lifecycle.finish, []
+
+    def flaky_finish(*args, **kwargs):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise sqlite3.OperationalError("database is locked")
+        return real_finish(*args, **kwargs)
+
+    monkeypatch.setattr(lifecycle, "finish", flaky_finish)
+    worker = make_worker(settings, conn, FakeTranscriber())
+    worker.db_retry_delay = 0
+    assert worker.run_once() is True
+    assert notes.get(conn, note_id)["status"] == "done"
+
+
+def test_stored_errors_do_not_show_server_paths(settings, conn, add_note):
+    note_id = add_note()
+    missing = FileNotFoundError(2, "No such file or directory", "/data/audio/2026/11/x.m4a")
+    make_worker(settings, conn, FakeTranscriber(result=missing)).run_once()
+    assert "/data" not in notes.get(conn, note_id)["last_error"]
+
+
+def test_worker_refuses_to_run_without_a_local_model(settings, tmp_path):
+    with pytest.raises(RuntimeError):
+        transcriber_module.model_source(settings)  # WHISPER_MODEL_DIR unset
+    with pytest.raises(RuntimeError):
+        transcriber_module.model_source(replace(settings, model_dir=tmp_path / "missing"))
+    (tmp_path / "models" / "small.en").mkdir(parents=True)
+    found = transcriber_module.model_source(replace(settings, model_dir=tmp_path / "models"))
+    assert found == str(tmp_path / "models" / "small.en")

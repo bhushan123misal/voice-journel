@@ -2,23 +2,38 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
 from diary.core.settings import Settings
 
 
+class StopRequested(Exception):
+    """Raised by a transcriber, between segments, when the worker has been told to stop."""
+
+
 class Transcriber(Protocol):
     name: str
 
-    def transcribe(self, audio: Path) -> str: ...
+    def transcribe(self, audio: Path, should_stop: Callable[[], bool]) -> str: ...
 
 
 def model_source(settings: Settings) -> str:
-    """Where to load the model from: a local folder if one is configured."""
-    if settings.model_dir is not None:
-        return str(settings.model_dir / settings.whisper_model)
-    return settings.whisper_model
+    """The local folder of the configured model. The worker never downloads one."""
+    if settings.model_dir is None:
+        raise RuntimeError(
+            "WHISPER_MODEL_DIR is not set. Download the model with "
+            "`python -m diary.worker.fetch_model <folder> small.en` and point "
+            "WHISPER_MODEL_DIR at that folder."
+        )
+    folder = settings.model_dir / settings.whisper_model
+    if not folder.is_dir():
+        raise RuntimeError(
+            f"No model folder at {folder}. Download it with "
+            f"`python -m diary.worker.fetch_model {settings.model_dir} {settings.whisper_model}`."
+        )
+    return str(folder)
 
 
 class WhisperTranscriber:
@@ -33,13 +48,19 @@ class WhisperTranscriber:
             device="cpu",
             compute_type="int8",
             cpu_threads=settings.cpu_threads,
+            local_files_only=True,
         )
 
-    def transcribe(self, audio: Path) -> str:
+    def transcribe(self, audio: Path, should_stop: Callable[[], bool]) -> str:
         segments, _info = self._model.transcribe(
             str(audio),
             language="en",
             vad_filter=True,
             condition_on_previous_text=False,
         )
-        return " ".join(segment.text.strip() for segment in segments).strip()
+        texts = []
+        for segment in segments:  # the work happens as the segments are read
+            texts.append(segment.text.strip())
+            if should_stop():
+                raise StopRequested
+        return " ".join(texts).strip()

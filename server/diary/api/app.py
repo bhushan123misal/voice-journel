@@ -15,6 +15,8 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel
+from starlette.datastructures import Headers
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from diary.api.audio_check import InvalidAudio, check_decodes_as_audio
 from diary.core import lifecycle, notes
@@ -25,9 +27,12 @@ from diary.core.settings import Settings, load_settings
 from diary.core.timeutil import local_date, parse_instant, to_iso, utc_now_iso, valid_timezone
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+CHUNK = 1024 * 1024
+# The whole request body: the audio plus the form fields and multipart framing.
+MAX_BODY_BYTES = MAX_UPLOAD_BYTES + CHUNK
 MIN_DURATION_MS = 500
 MAX_DURATION_MS = 30 * 60 * 1000 + 2000  # 30 minutes, with 2 seconds of slack
-CHUNK = 1024 * 1024
+OPEN_PATHS = frozenset({"/v1/healthz"})
 
 
 class EditBody(BaseModel):
@@ -52,6 +57,36 @@ def note_out(row: sqlite3.Row) -> dict:
     }
 
 
+def bearer_token_ok(header: str, expected: str) -> bool:
+    """True if the Authorization header carries the expected bearer token."""
+    scheme, _, token = header.partition(" ")
+    return scheme.lower() == "bearer" and hmac.compare_digest(
+        token.strip().encode(), expected.encode()
+    )
+
+
+class TokenGuard:
+    """Refuse requests without the right token before any of the body is read.
+
+    The route dependency checks the token again; this layer exists so that an upload
+    without a token is never parsed or spooled to disk.
+    """
+
+    def __init__(self, app: ASGIApp, token: str) -> None:
+        self.app = app
+        self.token = token
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"] not in OPEN_PATHS:
+            header = Headers(scope=scope).get("authorization", "")
+            if not bearer_token_ok(header, self.token):
+                response = JSONResponse({"detail": "Missing or wrong bearer token"},
+                                        status_code=401, headers={"WWW-Authenticate": "Bearer"})
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
 def _fsync_dir(path: Path) -> None:
     fd = os.open(path, os.O_RDONLY)
     try:
@@ -60,10 +95,24 @@ def _fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
+def _make_dirs_durably(path: Path) -> None:
+    """Create a folder and any missing parents, syncing each new folder's entry to disk."""
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    for folder in reversed(missing):
+        folder.mkdir(exist_ok=True)
+        _fsync_dir(folder.parent)
+
+
 def _clear_incoming(settings: Settings) -> None:
+    """Remove half-written uploads left by an earlier run. Leaves anything else alone."""
     settings.incoming_dir.mkdir(parents=True, exist_ok=True)
-    for leftover in settings.incoming_dir.iterdir():
-        leftover.unlink(missing_ok=True)
+    for leftover in settings.incoming_dir.glob("*.part"):
+        if leftover.is_file():
+            leftover.unlink(missing_ok=True)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -82,14 +131,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         yield
         keeper.close()
 
-    app = FastAPI(title="Voice diary API", lifespan=lifespan)
-
-    @app.middleware("http")
-    async def limit_upload_size(request: Request, call_next):
-        length = request.headers.get("content-length", "")
-        if request.method == "POST" and length.isdigit() and int(length) > MAX_UPLOAD_BYTES + CHUNK:
-            return JSONResponse({"detail": "The upload is larger than 20 MB"}, status_code=413)
-        return await call_next(request)
+    app = FastAPI(
+        title="Voice diary API",
+        lifespan=lifespan,
+        # CLAUDE.md rule 3: no route without a token except /v1/healthz, so the
+        # automatic documentation pages stay off.
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        # Counts every byte as it arrives, with or without Content-Length.
+        max_body_size=MAX_BODY_BYTES,
+    )
+    app.add_middleware(TokenGuard, token=settings.app_token)
 
     def get_conn():
         conn = connect(settings.db_path)
@@ -99,10 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             conn.close()
 
     def require_token(request: Request) -> None:
-        header = request.headers.get("authorization", "")
-        scheme, _, token = header.partition(" ")
-        expected = settings.app_token.encode()
-        if scheme.lower() != "bearer" or not hmac.compare_digest(token.strip().encode(), expected):
+        if not bearer_token_ok(request.headers.get("authorization", ""), settings.app_token):
             raise HTTPException(401, "Missing or wrong bearer token",
                                 headers={"WWW-Authenticate": "Bearer"})
 
@@ -197,14 +247,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     raise HTTPException(400, str(error)) from None
 
                 # 5. Move the file into place and insert the note, under the write lock.
+                #    If the transaction does not commit, the moved file is removed again.
                 relative = f"audio/{moment:%Y}/{moment:%m}/{note_id}.m4a"
                 final = settings.data_dir / relative
-                with transaction(conn):
-                    existing = notes.get(conn, note_id)
-                    if existing is None:
-                        final.parent.mkdir(parents=True, exist_ok=True)
-                        os.replace(temp, final)
-                        try:
+                moved = committed = False
+                try:
+                    with transaction(conn):
+                        existing = notes.get(conn, note_id)
+                        if existing is None:
+                            _make_dirs_durably(final.parent)
+                            os.replace(temp, final)
+                            moved = True
                             _fsync_dir(final.parent)
                             lifecycle.insert_pending(
                                 conn, id=note_id, recorded_at=to_iso(moment), timezone=timezone,
@@ -212,9 +265,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                 audio_path=relative, audio_bytes=size, audio_sha256=sha256,
                                 now=utc_now_iso(),
                             )
-                        except BaseException:
-                            final.unlink(missing_ok=True)
-                            raise
+                    committed = True
+                finally:
+                    if moved and not committed:
+                        final.unlink(missing_ok=True)
                 if existing is None:
                     # 6. Stored. The commit above is synced to disk before this answer.
                     return JSONResponse(note_out(get_or_404(conn, note_id)), status_code=201)

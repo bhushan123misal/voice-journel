@@ -108,19 +108,6 @@ def reset_at_start(conn: sqlite3.Connection, now: str) -> int:
     return len(_back_to_queue(conn, "1 = 1", (), ABANDONED, now))
 
 
-def release(conn: sqlite3.Connection, id: str, now: str) -> bool:
-    """transcribing -> pending without using up the attempt. Used on a stop signal."""
-    row = conn.execute(
-        """UPDATE notes
-              SET status = 'pending', attempts = MAX(attempts - 1, 0),
-                  claimed_at = NULL, updated_at = ?
-            WHERE id = ? AND status = 'transcribing'
-        RETURNING seq""",
-        (now, id),
-    ).fetchone()
-    return row is not None
-
-
 def _status_of(conn: sqlite3.Connection, id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT seq, status, audio_path FROM notes WHERE id = ?", (id,)).fetchone()
 

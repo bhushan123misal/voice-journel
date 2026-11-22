@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 import uuid
+from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
 
+import diary.api.app as app_module
 from diary.api.app import MAX_UPLOAD_BYTES, create_app
 from diary.core import lifecycle, notes
 from diary.core.db import connect
@@ -215,3 +219,114 @@ def test_app_refuses_to_start_without_a_long_token(settings):
 
     with pytest.raises(RuntimeError):
         create_app(replace(settings, app_token="short"))
+
+
+# --- Edge cases found by the PR #1 reviews ---------------------------------------------------
+
+
+MB = 1024 * 1024
+
+
+def raw_post(app, headers, chunks):
+    """Call the ASGI app directly with a chunked body (no Content-Length).
+
+    Returns the response status and how many body bytes the app pulled in.
+    """
+    consumed, status, source = 0, None, iter(chunks)
+
+    async def receive():
+        nonlocal consumed
+        chunk = next(source, None)
+        if chunk is None:
+            return {"type": "http.request", "body": b"", "more_body": False}
+        consumed += len(chunk)
+        return {"type": "http.request", "body": chunk, "more_body": True}
+
+    async def send(message):
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST",
+        "scheme": "http", "path": "/v1/notes", "raw_path": b"/v1/notes", "query_string": b"",
+        "root_path": "", "client": ("test", 1), "server": ("test", 80),
+        "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+    }
+    asyncio.run(app(scope, receive, send))
+    return status, consumed
+
+
+def multipart_chunks(file_mb: int):
+    boundary = "XYZ"
+    head = "".join(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+        for k, v in form().items()
+    )
+    head += (f'--{boundary}\r\nContent-Disposition: form-data; name="audio"; '
+             'filename="clip.m4a"\r\nContent-Type: audio/mp4\r\n\r\n')
+    zeros = b"\0" * MB
+    return ({"content-type": f"multipart/form-data; boundary={boundary}"},
+            [head.encode(), *([zeros] * file_mb), f"\r\n--{boundary}--\r\n".encode()])
+
+
+def test_docs_and_schema_pages_are_closed(client):
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 401, path  # no token: refused outright
+        assert client.get(path, headers=AUTH).status_code == 404, path  # and turned off
+
+
+def test_upload_without_token_is_refused_before_the_body_is_read(settings, client):
+    headers, chunks = multipart_chunks(5)
+    status, consumed = raw_post(client.app, headers, chunks)
+    assert status == 401
+    assert consumed == 0
+
+
+def test_chunked_upload_stops_at_the_limit(settings, client):
+    headers, chunks = multipart_chunks(25)
+    status, consumed = raw_post(client.app, {**headers, "authorization": f"Bearer {TOKEN}"},
+                                chunks)
+    assert status == 413
+    assert consumed <= MAX_UPLOAD_BYTES + 2 * MB
+    assert audio_files(settings) == []
+
+
+def test_failed_commit_leaves_no_audio_file(settings, clip, monkeypatch):
+    @contextmanager
+    def commit_fails(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        finally:
+            conn.execute("ROLLBACK")
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(app_module, "transaction", commit_fails)
+    with TestClient(create_app(settings), raise_server_exceptions=False) as test_client:
+        assert upload(test_client, clip).status_code == 500
+    assert audio_files(settings) == []
+
+
+def test_new_month_folders_are_synced_before_the_answer(client, settings, clip, monkeypatch):
+    synced = []
+    monkeypatch.setattr(app_module, "_fsync_dir", lambda path: synced.append(path))
+    assert upload(client, clip).status_code == 201
+    audio = settings.audio_dir
+    assert {audio, audio / "2026", audio / "2026" / "11"} <= set(synced)
+
+
+def test_errors_do_not_show_server_paths(client, settings):
+    detail = upload(client, b"this is a text file, not audio" * 50).json()["detail"]
+    assert str(settings.data_dir) not in detail
+    assert ".incoming" not in detail
+
+
+def test_startup_tolerates_stray_entries_in_incoming(settings):
+    settings.incoming_dir.mkdir(parents=True)
+    (settings.incoming_dir / "stray-folder").mkdir()
+    (settings.incoming_dir / "old.part").write_bytes(b"x")
+    with TestClient(create_app(settings)) as test_client:
+        assert test_client.get("/v1/healthz").status_code == 200
+    assert (settings.incoming_dir / "stray-folder").is_dir()
+    assert not (settings.incoming_dir / "old.part").exists()

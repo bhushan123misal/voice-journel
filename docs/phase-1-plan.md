@@ -95,7 +95,6 @@ note's status.
 | claim | pending | transcribing | Oldest first. Adds 1 to attempts. One SQL statement, so two claims can never get the same note |
 | finish | transcribing | done | Saves the transcript and model, writes the search entry. Does nothing if the note is gone or no longer transcribing |
 | fail | transcribing | pending, or failed on attempt 3 | Saves the error message |
-| release | transcribing | pending | Used on a stop signal. Takes 1 back off attempts |
 | reset at start | transcribing | pending, or failed on attempt 3 | Applied to every transcribing note when the worker starts |
 | retry | failed | pending | Sets attempts to 0 and clears the error |
 | edit | done | done | Saves the edited text and updates the search entry |
@@ -115,6 +114,12 @@ note's status.
 Base path `/v1`. Every route except `/healthz` requires `Authorization: Bearer <APP_TOKEN>`
 and answers 401 without it.
 
+- The token is checked before any of the request body is read, so an upload without a
+  token is never stored, even briefly.
+- A whole request body may be at most 21 MB (the audio plus the form). The limit counts
+  bytes as they arrive, so it also holds when no Content-Length is sent.
+- FastAPI's automatic documentation pages (`/docs`, `/redoc`, `/openapi.json`) are off.
+
 ### Upload: `POST /notes`
 
 Multipart form with these parts:
@@ -130,7 +135,7 @@ Multipart form with these parts:
 What the API does, in order:
 
 1. Streams the file to a temporary file inside the data folder, hashing as it goes.
-   Over 20 MB: 413.
+   Over 20 MB of audio, or a body over 21 MB: 413.
 2. Checks the fields. Any bad field: 422.
 3. Looks up the id. Same hash: 200 with the stored note. Different hash: 409.
 4. Checks that the file decodes as audio. If not: 400.
@@ -168,12 +173,16 @@ created_at, updated_at.
 
 - A small "transcriber" interface with two versions: the real one (faster-whisper,
   English, voice filter on, 8-bit, 2 threads) and a fake one for tests.
-- The model is loaded once at start from a local folder. Nothing is downloaded while
-  the worker runs.
+- The model is loaded once at start from a local folder (`WHISPER_MODEL_DIR`). Without
+  that folder the worker refuses to start. Nothing is ever downloaded while it runs.
 - Loop: claim, transcribe, finish. With nothing to do, wait 2 seconds and look again.
-- Any error during transcription calls fail with the error text.
+- Any error during transcription calls fail. The note gets a short message without file
+  paths; the full error goes to the worker log.
+- A locked or busy database is retried for a few seconds. If it stays unavailable, the
+  worker exits, Docker restarts it, and the reset at start recovers the note.
 - At start: reset every transcribing note.
-- On a stop signal: release the current note, then exit.
+- On a stop signal: the worker finishes the current segment, then calls fail on the
+  note, so the attempt counts as SPEC section 5 requires, and exits.
 - A side thread writes the time to `worker.heartbeat` every 10 seconds.
 
 **Check:**
@@ -195,6 +204,8 @@ Needs Docker on the laptop.
 - `deploy/compose.yaml`: Caddy, API and worker. The API joins the app-side network.
   The worker has `network_mode: none`. Both mount the data folder at `/data`.
 - Each container reads only its own env file. Examples are checked in; real ones are not.
+- The worker gets a stop grace period of 60 seconds, so it can finish the segment it is
+  on before Docker kills it.
 - `deploy/Caddyfile`: `api.<domain>` to the API, with a 25 MB request limit.
 - Container logs rotate.
 
