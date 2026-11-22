@@ -1,7 +1,8 @@
 name: Claude Code Review
 
-# Reviews every pull request with Claude Code's code-review plugin and posts the
-# findings as inline comments. The reviewer follows the rules in CLAUDE.md.
+# Reviews every pull request against CLAUDE.md and docs/SPEC.md. Problems are posted
+# as inline comments on the changed lines, and every review ends with one summary
+# comment on the pull request, even when nothing is wrong.
 #
 # One-time setup:
 #   1. Install the Claude GitHub App on this repository: https://github.com/apps/claude
@@ -26,8 +27,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: read
-      issues: read
+      pull-requests: write
       id-token: write
     steps:
       - uses: actions/checkout@v6
@@ -38,7 +38,43 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
-          plugins: "code-review@claude-plugins-official"
-          prompt: "/code-review:code-review --comment ${{ github.repository }}/pull/${{ github.event.pull_request.number }}"
-          claude_args: '--allowedTools "mcp__github_inline_comment__create_inline_comment"'
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Review this pull request for a personal voice-diary project.
+
+            First read CLAUDE.md and docs/SPEC.md. The spec is the source of truth, and
+            CLAUDE.md lists the rules the code must keep. Then read the change with
+            `gh pr view` and `gh pr diff`, and open the changed files for context.
+
+            Review the change for:
+            1. Correctness: bugs, edge cases, error handling, races between processes.
+            2. The rules in CLAUDE.md, and agreement with docs/SPEC.md.
+            3. Security: authentication, input validation, file paths, secrets.
+            4. Data safety: no note may be lost, duplicated, or left in the wrong state.
+            5. Tests: whether the change is covered, and which important cases are missing.
+
+            Report only real problems that you can point to in the code, each with a
+            concrete way it goes wrong. Skip style issues that ruff already checks.
+
+            For each problem, post an inline comment on the exact line with
+            mcp__github_inline_comment__create_inline_comment. Say what is wrong, when it
+            goes wrong, and how to fix it.
+
+            When you are done, always post exactly one summary comment with
+            `gh pr comment`, even if you found no problems. Use this layout:
+
+            ## Claude review
+            **Verdict:** Ready to merge, or Needs changes
+            **Problems found:** the number, split into important and minor
+
+            | Severity | File:line | Problem |
+            |---|---|---|
+            | one row per problem, most severe first |
+
+            **What I checked:** one short line for each of the five areas above.
+
+            Write in plain, short sentences.
+          claude_args: |
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
