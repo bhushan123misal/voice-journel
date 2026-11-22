@@ -14,7 +14,10 @@ APP_TOKEN="${APP_TOKEN:-$(cat "${DIARY_DATA_DIR:-.localdata}/dev-token" 2>/dev/n
 AUTH="Authorization: Bearer $APP_TOKEN"
 
 ID="$(uuidgen | tr 'A-Z' 'a-z')"
-TIMEZONE="$(readlink /etc/localtime | sed 's#.*/zoneinfo/##')"
+# The note's day comes from this time zone (CLAUDE.md rule 5). On the Mac it is read
+# from /etc/localtime; elsewhere, set TIMEZONE, for example TIMEZONE=Asia/Kolkata.
+TIMEZONE="${TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##' || true)}"
+[ -n "$TIMEZONE" ] || { echo "Set TIMEZONE to your time zone, for example TIMEZONE=Asia/Kolkata"; exit 1; }
 DURATION_MS="$(uv run python -c 'import av, sys
 with av.open(sys.argv[1]) as c:
     print(max(500, int(c.duration / 1000)))' "$FILE")"
