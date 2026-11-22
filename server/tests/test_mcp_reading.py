@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import re
 import sqlite3
 import uuid
@@ -137,10 +138,25 @@ def test_bad_dates_get_a_clear_error(ro, start, end):
         reading.list_notes(ro, start, end)
 
 
-def test_a_bad_cursor_gets_a_clear_error(ro, done_note):
+@pytest.mark.parametrize("cursor", [
+    "not-a-cursor",
+    base64.urlsafe_b64encode(b"2026-11-22~2026-11-22T01:35:00.000Z~abc").decode(),
+    base64.urlsafe_b64encode(b"2026-11-22~-1").decode(),
+])
+def test_a_bad_cursor_gets_a_clear_error(ro, done_note, cursor):
+    note = done_note("Something.")
+    with pytest.raises(ReadError, match="cursor is not valid"):
+        reading.list_notes(ro, "2026-11-22", cursor=cursor)
+    with pytest.raises(ReadError, match="cursor is not valid"):
+        reading.get_note(ro, note, cursor)
+
+
+def test_a_made_up_cursor_reaches_claude_as_the_clear_message(settings, done_note):
     done_note("Something.")
-    with pytest.raises(ReadError, match="cursor"):
-        reading.list_notes(ro, "2026-11-22", cursor="not-a-cursor")
+    cursor = base64.urlsafe_b64encode(b"a~b~c").decode()
+    with pytest.raises(ToolError, match="cursor is not valid"):
+        call(build_server(settings.db_path), "list_notes", start_date="2026-11-22",
+             cursor=cursor)
 
 
 # get_note

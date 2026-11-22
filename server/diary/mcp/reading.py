@@ -68,13 +68,17 @@ def _encode(*parts: object) -> str:
     return base64.urlsafe_b64encode("~".join(map(str, parts)).encode()).decode()
 
 
+BAD_CURSOR = "The cursor is not valid. Start again without a cursor."
+
+
 def _decode(cursor: str, count: int) -> list[str]:
+    """The parts of a cursor. The last part is always a number."""
     try:
         parts = base64.urlsafe_b64decode(cursor.encode()).decode().split("~")
     except (binascii.Error, UnicodeDecodeError, ValueError):
         parts = []
-    if len(parts) != count:
-        raise ReadError("The cursor is not valid. Start again without a cursor.")
+    if len(parts) != count or not parts[-1].isdigit():
+        raise ReadError(BAD_CURSOR)
     return parts
 
 
