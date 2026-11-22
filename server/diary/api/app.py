@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import shutil
 import sqlite3
 import time
 import uuid
@@ -116,6 +117,16 @@ def _clear_incoming(settings: Settings) -> None:
             leftover.unlink(missing_ok=True)
 
 
+def _last_backup(settings: Settings, now: float) -> tuple[bool | None, float | None]:
+    """Whether the last backup succeeded, and how many hours ago it ran. None if it never ran."""
+    try:
+        result, when = settings.backup_status_path.read_text().split()[:2]
+        age = round((now - parse_instant(when).timestamp()) / 3600, 1)
+    except (OSError, ValueError):
+        return None, None
+    return result == "ok", age
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     if len(settings.app_token) < 32:
@@ -188,11 +199,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         oldest_age = None
         if oldest is not None:
             oldest_age = round(now - parse_instant(oldest).timestamp(), 1)
+        backup_ok, backup_age = _last_backup(settings, now)
+        disk = shutil.disk_usage(settings.data_dir)
+        # No note data here (CLAUDE.md rule 3): only what the monitoring checks need.
         return {
             "status": "ok",
             "database": True,
             "worker_heartbeat_age_s": heartbeat_age,
             "oldest_unfinished_age_s": oldest_age,
+            "backup_ok": backup_ok,
+            "backup_age_h": backup_age,
+            "disk_used_pct": round(100 * disk.used / disk.total) if disk.total else None,
         }
 
     @private.post("/notes")

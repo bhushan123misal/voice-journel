@@ -10,8 +10,10 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --extra mcp --no-install-project
 COPY diary ./diary
+# uv would reuse its cached build of the project until pyproject.toml changes, and ship
+# old code. --reinstall-package rebuilds it from the source just copied.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra mcp --no-editable
+    uv sync --locked --no-dev --extra mcp --no-editable --reinstall-package diary
 
 FROM python:3.12-slim-trixie
 RUN useradd --uid 1000 --user-group --no-create-home --shell /usr/sbin/nologin diary \

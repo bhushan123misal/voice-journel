@@ -52,7 +52,7 @@ flowchart TB
   end
 
   subgraph EXT["External services"]
-    S3[("S3 bucket")]
+    S3[("B2 bucket")]
     GH["GitHub"]
   end
 
@@ -73,7 +73,7 @@ flowchart TB
   MCP -- "HTTPS · client ID and secret" --> GH
   DB -- "copy" --> BACKUP
   AUDIO -- "copy" --> BACKUP
-  BACKUP -- "HTTPS · EC2 instance role" --> S3
+  BACKUP -- "HTTPS · list-and-write B2 key" --> S3
 
   classDef appSide stroke:#1f6feb,stroke-width:2px
   classDef claudeSide stroke:#8250df,stroke-width:2px

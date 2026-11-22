@@ -15,24 +15,27 @@ How to use it:
 
 | Decision | Spec section | Needed before |
 |---|---|---|
-| AWS or a cheaper VPS | 9 | Step 1.7 (first deploy) |
-| Domain name | 9 | Step 1.7 |
-| How I log in to the server | 10.2 | Step 1.7 |
-| Sign-in provider: GitHub or Google | 9 | Step 2.1 |
+| ~~AWS or a cheaper VPS~~ Decided: Hetzner CAX11 | 9 | Step 1.7 (first deploy) |
+| ~~Domain name~~ Decided: a free DuckDNS name | 9 | Step 1.7 |
+| ~~How I log in to the server~~ Decided: SSH with a key only | 10.2 | Step 1.7 |
+| ~~Sign-in provider: GitHub or Google~~ Decided: GitHub | 9 | Step 2.1 |
 | How the MCP server's outbound limit is enforced | 10.10 | Step 2.1 |
 | Which credential Claude Code uses | 10.3 | Step 2.6 |
-| Apple Developer Program ($99 a year), or reinstalling the app every 7 days | 10.9 | Step 3.2 |
+| ~~Apple Developer Program or reinstalling every 7 days~~ Decided: free Apple ID | 10.9 | Step 3.2 |
 | Whether audio is kept forever | 9 | Not blocking. Until I decide, backups expire nothing |
-| What sends the monitoring emails | 10.1 | Step 5.2 |
+| ~~What sends the monitoring emails~~ Decided: GitHub Actions | 10.1 | Step 5.2 |
+
+The decided rows were settled on 2026-11-23, when I asked for the lowest cost (SPEC
+section 9 and change 25).
 
 ### Accounts
 
-- AWS, or the VPS provider if I choose one.
-- A domain registrar that also hosts the DNS records.
-- GitHub, for the OAuth app that the sign-in uses.
+- Hetzner Cloud, for the server.
+- DuckDNS (sign in with GitHub), for the free name.
+- Backblaze B2, for the backups. The first 10 GB are free.
+- GitHub, for the OAuth app that the sign-in uses, and for the monitoring job.
 - Claude. Every plan can add custom connectors; the free plan is limited to one.
-- Apple. A free Apple ID is enough to try the app, but its installs expire after
-  7 days. Daily use needs the Apple Developer Program, which EAS Build also requires.
+- Apple. A free Apple ID: installs from Xcode expire after 7 days, then I reinstall.
 
 ### Tools on my laptop
 
@@ -142,24 +145,27 @@ The detailed version of this phase is in [`phase-1-plan.md`](phase-1-plan.md).
 
 **1.6 Speed and accuracy test**
 
-- Run it on a temporary server of the planned type, before committing to it. A few
-  hours of a t4g.medium cost well under a dollar.
+- Run it on the CAX11 itself, in its first hours. Hetzner bills by the hour, so if
+  it is too slow, deleting the server costs a few cents.
 - Use my own voice: clips of 3 seconds, 30 seconds, 5 minutes and 30 minutes,
   recorded in a quiet room and in the gym.
 - Write down the transcription time divided by the audio length, the peak memory,
   and the mistakes in numbers and names.
-- Choose small.en or base.en (SPEC 10.4) and record the numbers in this file. The
-  same numbers feed the AWS-or-VPS decision.
+- Choose small.en or base.en (SPEC 10.4) and record the numbers in this file. If even
+  base.en is too slow, the next Hetzner size up is the fix.
 - For scale: faster-whisper's own benchmark transcribes 13 minutes of audio in
   1 min 42 s with the small model, 8-bit, on 8 fast desktop threads. Two ARM cores
   will be several times slower, so a 30-minute note may take many minutes.
 
 **1.7 First deploy**
 
-- Server as in SPEC section 2.3, with a fixed public IP and a firewall open only on
-  80 and 443, plus whatever SPEC 10.2 decides.
-- DNS: `api.<domain>` points at the server.
-- Install Docker, check out the repository, build, start.
+- Server as in SPEC section 2.3: a CAX11 with Ubuntu 24.04 and my SSH key, behind a
+  Hetzner Cloud Firewall that lets in only 22, 80 and 443.
+- DNS: my DuckDNS name points at the server's IPv4 address, so `api.<name>.duckdns.org`
+  and `mcp.<name>.duckdns.org` reach it.
+- `deploy/server-setup.sh` installs Docker and the backup tools, prepares the user with
+  uid 1000 and turns off password and root logins. Then check out the repository,
+  build, start. `deploy/README.md` has every step.
 
 **Done when**
 
@@ -276,10 +282,10 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
 
 **3.1 Backups first (server)**
 
-- Create the S3 bucket: private, encrypted, versioned. Until SPEC section 9 decides
-  about keeping audio, add no rule that expires anything.
-- Let the server's EC2 instance role list the bucket and add objects, but not
-  delete them.
+- Create the B2 bucket: private, encryption on, "keep all versions". Until SPEC
+  section 9 decides about keeping audio, add no rule that expires anything.
+- Make a B2 application key for that bucket only that can list and add files but not
+  delete them, and put it in `deploy/backup.env` on the server.
 - A script makes a sqlite3 `.backup` copy of notes.db, uploads it, and syncs the
   audio folder. Cron runs it nightly and records whether it succeeded.
 - Do one restore drill: rebuild a working data folder from the bucket alone.
@@ -353,10 +359,10 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
 
 **Built on 2026-11-22, checked without a phone**
 
-- 3.1: `deploy/backup.sh`, `deploy/restore.sh` and `deploy/backup-role-policy.json`.
+- 3.1: `deploy/backup.sh`, `deploy/restore.sh` and `deploy/backup.env.example`.
   `deploy/tests/backup-test.sh` backs up and restores against a fake S3 folder, and a
   drill on the laptop's container data rebuilt it with every audio file matching.
-  Creating the bucket and the role, and the real drill, need the AWS account.
+  Creating the B2 bucket and its key, and the real drill, need the Backblaze account.
 - 3.2 to 3.5 and 3.7 (the link): the app in `app/`. Typecheck, lint, 56 unit tests
   and an iOS bundle pass. The queue logic (order, park, retry, reconcile) is tested
   with an in-memory store. The queue row is written when recording starts, so even a
@@ -492,6 +498,9 @@ the others are suggestions.
 | `JWT_SIGNING_KEY` | MCP server | Signs the tokens the MCP server issues |
 | `STORAGE_ENCRYPTION_KEY` | MCP server | Encrypts the sign-in store |
 | `WHISPER_MODEL` | Worker | small.en or base.en |
-| `DOMAIN` | Caddy | `<domain>` |
+| `DOMAIN` | Caddy | `<domain>`, which is `<name>.duckdns.org` |
+| `BACKUP_BUCKET`, `BACKUP_ENDPOINT_URL` | Backup job | The B2 bucket and its S3 endpoint |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Backup job | The B2 key that can list and add files only |
+| `MONITOR_URL` | GitHub Actions variable | `https://api.<domain>/v1`, for the monitoring job |
 
-The backup job has no stored secret. It uses the EC2 instance role.
+The backup job reads `deploy/backup.env` on the server. No container sees it.

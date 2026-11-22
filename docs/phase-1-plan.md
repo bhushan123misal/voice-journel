@@ -12,8 +12,8 @@ the spec wins.
 |---|---|---|
 | 1.1 to 1.4 | My laptop, with uv only | Nothing |
 | 1.5 | My laptop, in containers | Installing Docker |
-| 1.6 | A temporary server | An AWS account, and my own test recordings |
-| 1.7 | The real server | Three decisions: AWS or VPS, domain name, how I log in |
+| 1.6 | The CAX11, in its first hours | A Hetzner account, and my own test recordings |
+| 1.7 | The real server | Nothing: decided on 2026-11-23 (Hetzner, DuckDNS, SSH keys) |
 
 Steps 1.1 to 1.4 need no decision from me. The first run of the worker downloads the
 Whisper model (about 500 MB) to the laptop once.
@@ -225,11 +225,12 @@ transcribing, and the restart reset it. Both times the note then finished.
 
 ## 1.6 Speed and accuracy test
 
-Needs an AWS account and my recordings.
+Needs the Hetzner server and my recordings.
 
 - I record about ten clips with my phone's voice recorder: a few seconds, 30 seconds,
   5 minutes and 30 minutes, in a quiet room and in the gym, with numbers and names.
-- Start a temporary t4g.medium, run the worker image on the clips, then delete the server.
+- On the new CAX11, run the worker image on the clips before going further. If it is
+  too slow, delete the server: it is billed by the hour.
 - Write a results table into this file: clip length, transcription time, peak
   memory, and the mistakes.
 - Choose small.en or base.en from those numbers.
@@ -238,12 +239,11 @@ Needs an AWS account and my recordings.
 
 ## 1.7 First deploy
 
-Needs the three decisions.
+Needs the Hetzner account and the DuckDNS name.
 
-- Server as in SPEC section 2.3, fixed public IP, firewall open on 80 and 443 only,
-  plus the login method I choose.
-- DNS for `api.<domain>`. Docker installed. Repository checked out, images built,
-  stack started.
+- Server as in SPEC section 2.3: a CAX11, a Hetzner Cloud Firewall open on 22, 80 and
+  443 only, and SSH with my key only (`deploy/server-setup.sh`).
+- The DuckDNS name points at it. Repository checked out, images built, stack started.
 - A long random `APP_TOKEN` is generated on the server and never committed.
 
 **Check:** every "Done when" box of Phase 1 in `implementation-plan.md`, run against

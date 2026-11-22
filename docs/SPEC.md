@@ -78,7 +78,9 @@ It is single-user (just me) for now and may become a product later.
 
 ### 2.3 Server
 
-One EC2 t4g.medium (4 GB), Ubuntu 24.04 ARM, 30 GB encrypted disk, Docker Compose.
+One Hetzner Cloud CAX11 (2 ARM cores, 4 GB, 40 GB disk), Ubuntu 24.04, Docker Compose.
+Hetzner does not encrypt the disk at rest; the backups in B2 are encrypted (2.5).
+A Hetzner Cloud Firewall in front of it lets in only 22, 80 and 443.
 Four containers plus one shared data volume:
 
 - **Caddy:** the only container with public ports (80, 443). Handles HTTPS
@@ -126,7 +128,13 @@ Four containers plus one shared data volume:
 ### 2.5 External services
 
 - **GitHub:** identity provider for the connector's OAuth sign-in.
-- **S3 bucket:** private, encrypted, versioned. Receives nightly backups.
+- **Backblaze B2 bucket:** private, encrypted by B2, keeps every version of every file.
+  Receives nightly backups through B2's S3-compatible API.
+- **DuckDNS:** a free name, `<name>.duckdns.org`, that points at the server. So
+  `<domain>` is `<name>.duckdns.org`, and the hosts are `api.<name>.duckdns.org` and
+  `mcp.<name>.duckdns.org`.
+- **GitHub Actions:** a scheduled job checks `/healthz` from outside and emails me
+  when something is wrong (10.1).
 
 ## 3. Data model (summary)
 
@@ -203,8 +211,10 @@ my laptop.
 ### 4.5 Backup flow
 
 - Nightly, a cron job on the server makes a sqlite3 `.backup` copy of notes.db and
-  syncs that copy and the audio folder to the S3 bucket.
-- It signs in to AWS with the server's EC2 instance role, so no AWS keys are stored.
+  syncs that copy and the audio folder to the B2 bucket.
+- It signs in with a B2 application key limited to that bucket, which can list and add
+  files but not delete them. The key is in `deploy/backup.env` on the server, readable
+  only by the owner of the data folder. No container sees it.
 
 ## 5. Note lifecycle
 
@@ -231,7 +241,11 @@ my laptop.
 - **MCP server to claude.ai:** HTTPS with no credential, during sign-in only, to
   read Claude's published client details. This and GitHub are the MCP server's only
   outbound connections.
-- **Backup job to S3:** HTTPS with the EC2 instance role.
+- **Backup job to B2:** HTTPS with the bucket's list-and-write application key.
+- **Me to the server:** SSH with my key, as the user with uid 1000. Password and
+  root logins are off (10.2).
+- **Monitoring to the API:** the public `/healthz` only, from GitHub Actions. It
+  returns no note data.
 - The app's credential and Claude's credential are separate. Leaking one must not
   expose the other. Each container is given only its own secrets.
 - Caddy is the only container with public ports. The API and the MCP server each
@@ -245,7 +259,10 @@ my laptop.
 ## 7. Volume and cost
 
 - I expect over 30 minutes of audio a day. Plan for 60. Audio is about 0.25 MB a minute.
-- Running cost is about $33 a month.
+- Running cost is about €6.50 a month: the CAX11 with its public IPv4 address
+  (Hetzner prices as of November 2026). DuckDNS, GitHub sign-in, GitHub Actions and
+  B2's first 10 GB are free. 60 minutes a day is about 5 GB a year, so B2 stays free
+  for about two years and then costs cents a month.
 
 ## 8. Build phases
 
@@ -262,13 +279,18 @@ my laptop.
 
 ## 9. Open questions (do not resolve these yourself)
 
-- **Connector sign-in provider:** GitHub is assumed. Google is the alternative.
-- **Domain name** is not chosen yet. Use `<domain>` as a placeholder.
-- **AWS versus a cheaper VPS** with the same Docker setup. One thing depends on it:
-  the EC2 instance role exists only on AWS. On a VPS the backup job would need a
-  stored access key that can write only to the backup bucket.
+Decided on 2026-11-23, when I asked for the lowest cost:
+
+- **Connector sign-in provider:** GitHub.
+- **Domain name:** a free DuckDNS name, `<name>.duckdns.org` (2.5). A bought domain
+  can replace it later by changing `DOMAIN`, DNS and the GitHub OAuth App.
+- **AWS versus a cheaper VPS:** a Hetzner CAX11 VPS (2.3). Without an instance role, the
+  backup job uses a stored B2 key that can only list and add files (4.5).
+
+Still open:
+
 - **Whether audio is kept forever.** Two facts bear on it:
-  - 60 minutes a day is about 5 GB a year, so the 30 GB disk lasts roughly 4 years.
+  - 60 minutes a day is about 5 GB a year, so the 40 GB disk lasts roughly 6 years.
   - A versioned bucket keeps deleted audio and old database copies until a rule
     expires them. Deleting a note in the app does not remove it from the backups.
 
@@ -276,9 +298,12 @@ my laptop.
 
 These are gaps, not decisions. Each needs an answer before the phase that uses it.
 
-1. **What sends the monitoring emails** (Phase 5). Nothing in the design can send mail yet.
-2. **How I log in to the server to manage it.** It is a trust boundary and belongs in
-   section 6 once decided.
+1. **What sends the monitoring emails** (Phase 5). Decided 2026-11-23: a scheduled
+   GitHub Actions job runs `deploy/monitor.sh` against `/healthz`, and GitHub emails me
+   when it fails. `/healthz` reports the backup and the disk too, so one outside check
+   covers every alert.
+2. **How I log in to the server to manage it.** Decided 2026-11-23: SSH with my key
+   only, as the user with uid 1000 (section 6).
 3. **Which credential Claude Code uses:** OAuth, or MCP_STATIC_TOKEN. The design
    allows both. Three facts: Claude Code can do the OAuth sign-in by itself. The
    hosted Claude apps cannot send a fixed token for me (that option is a limited
@@ -295,9 +320,9 @@ These are gaps, not decisions. Each needs an answer before the phase that uses i
    app. Starting a recording behind the lock screen needs a Live Activity and
    recording code written in Swift, because Expo cannot yet run the app's own code
    there. Phase 3 measures whether the simple trigger is fast enough.
-9. **Costs outside the $33 a month:** the domain name, and the Apple Developer
-   Program at $99 a year. Without that membership, the app has to be reinstalled
-   every 7 days.
+9. **Costs outside the €6.50 a month:** none for now. Decided 2026-11-23: no Apple
+   Developer Program; the app is installed from Xcode with a free Apple ID and has to be
+   reinstalled every 7 days. The $99-a-year membership removes that, if it gets tiresome.
 10. **How the MCP server's outbound limit is enforced** (before the MCP server joins in
     Phase 2). Section 6 allows it to reach only GitHub and claude.ai. A Docker network
     reaches either the whole internet or nothing, so the network alone cannot keep
@@ -381,3 +406,10 @@ All agreed on 2026-11-22. "Was" quotes or summarises the brief.
 24. Section 2.3 now says what "internal" means for the networks, and section 10.10
     records that Docker alone cannot limit the MCP server to GitHub and claude.ai.
     Found while building the containers in step 1.5.
+25. Decided on 2026-11-23, for the lowest cost: a Hetzner CAX11 instead of EC2, a free
+    DuckDNS name instead of a bought domain, a Backblaze B2 bucket with a list-and-write
+    key instead of S3 with the instance role, GitHub sign-in, SSH with a key only,
+    alert emails from a scheduled GitHub Actions job, and a free Apple ID. `/healthz`
+    also reports the last backup and the disk use. *Was:* EC2 t4g.medium with an
+    encrypted disk, S3 with the instance role, about $33 a month, and these questions
+    open. The disk is no longer encrypted at rest.
