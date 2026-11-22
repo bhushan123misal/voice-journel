@@ -1,0 +1,17 @@
+# Caddy is the only container with public ports. It routes by host name only
+# (SPEC section 2.3). DOMAIN comes from caddy.env.
+
+{
+	servers {
+		# HTTPS over TCP only. The firewall opens 80 and 443/tcp.
+		protocols h1 h2
+	}
+}
+
+api.{$DOMAIN} {
+	# The API refuses uploads over 20 MB itself. This stops larger bodies here.
+	request_body {
+		max_size 25MB
+	}
+	reverse_proxy api:8000
+}

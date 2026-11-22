@@ -30,6 +30,9 @@ scripts/try.sh path/to/a-recording.m4a  # terminal 2: uploads it and prints the 
 `dev.sh` downloads the model on its first run and keeps notes in `.localdata` between
 runs. Ctrl+C stops it.
 
+To run everything in containers instead, behind Caddy, see
+[`../deploy/README.md`](../deploy/README.md).
+
 ## Run the parts by hand
 
 Use two terminals. Both read the same settings.

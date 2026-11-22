@@ -215,6 +215,14 @@ Needs Docker on the laptop.
 **Check:** the laptop end-to-end test from 1.4 passes against the containers, and
 from inside the worker container no network address can be reached.
 
+**Result (2026-11-22, laptop, OrbStack):** `deploy/check.sh` passes: the end-to-end
+test through Caddy over HTTPS, then no way out from the worker (it has only a loopback
+interface) or from the API. The same probe on the Claude-side network does reach the
+internet, so the probe works. Caddy refuses a 26 MB body and the API a 21.5 MB one.
+Stopping the worker in the middle of a 93-second clip took 2 seconds, and the note went
+back to pending with the attempt counted. Killing it outright left the note
+transcribing, and the restart reset it. Both times the note then finished.
+
 ## 1.6 Speed and accuracy test
 
 Needs an AWS account and my recordings.

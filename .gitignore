@@ -13,3 +13,6 @@ __pycache__/
 
 # macOS
 .DS_Store
+
+# The data folder of the containers on the laptop
+deploy/data/

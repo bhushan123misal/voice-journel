@@ -45,3 +45,11 @@ uv run ruff check .
 
 - `av` stays below version 19, because faster-whisper 1.2 needs it.
 - `scripts/e2e.sh` checks a running API and worker end to end.
+
+## Working in `deploy/`
+
+- `compose.yaml` must keep SPEC section 2.3: only Caddy has public ports, the API is
+  only on the app-side network, the worker has `network_mode: none`, and each
+  container reads only its own env file.
+- `./check.sh` checks a running stack: end to end through Caddy, and no network for
+  the worker.

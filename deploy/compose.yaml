@@ -1,0 +1,103 @@
+# The server (SPEC section 2.3). Phase 1 runs Caddy, the App API and the worker.
+# The MCP server joins in Phase 2, on the Claude-side network.
+#
+#   cd deploy && docker compose up -d --build --wait
+#
+# deploy/README.md has the first-time setup.
+
+name: diary
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# The data folder on the host (implementation plan, choice 1). It must exist and be
+# owned by uid 1000. Compose refuses to start rather than create it as root.
+x-data: &data
+  type: bind
+  source: ${DATA_DIR:-./data}
+  target: /data
+  bind:
+    create_host_path: false
+
+services:
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    env_file: caddy.env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [app_side, claude_side]
+    depends_on: [api]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  api:
+    build:
+      context: ../server
+      dockerfile: api.Dockerfile
+    restart: unless-stopped
+    env_file: api.env
+    volumes: [*data]
+    networks: [app_side]
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/v1/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      start_interval: 2s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+  worker:
+    build:
+      context: ../server
+      dockerfile: worker.Dockerfile
+    restart: unless-stopped
+    env_file: worker.env
+    volumes: [*data]
+    # No network at all (CLAUDE.md rule 6): the models are in the image.
+    network_mode: none
+    depends_on: [api]
+    # Time to finish the segment it is on before Docker kills it.
+    stop_grace_period: 60s
+    healthcheck:
+      # The worker writes its heartbeat every 10 seconds.
+      test: ["CMD", "python", "-c",
+             "import os, sys, time; sys.exit(time.time() - os.stat('/data/worker.heartbeat').st_mtime > 60)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 120s
+      start_interval: 2s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
+networks:
+  # Caddy and the API. No way out to the internet (implementation plan, choice 2).
+  app_side:
+    internal: true
+  # Caddy, and the MCP server from Phase 2, which needs GitHub and claude.ai.
+  # Caddy's public ports and its certificate requests also use this network.
+  claude_side: {}
+
+volumes:
+  caddy_data:
+  caddy_config:
