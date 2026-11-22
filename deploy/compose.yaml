@@ -34,7 +34,9 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks: [app_side, claude_side]
-    depends_on: [api, mcp]
+    # Not on mcp: a broken Claude side must not stop uploads. Caddy answers 502 for
+    # mcp.<domain> until the MCP server is up.
+    depends_on: [api]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

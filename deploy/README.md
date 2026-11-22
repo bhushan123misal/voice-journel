@@ -91,6 +91,9 @@ can finish the sign-in, but every request it sends is refused.
 
 ## Notes
 
+- Upgrading a server that ran before Phase 2: create `mcp.env` first. Compose refuses
+  to start any container while one of the env files is missing.
+
 - The data folder is `deploy/data` unless `DATA_DIR` in `deploy/.env` says otherwise.
   It must exist before the stack starts, and the containers write to it as uid 1000.
 - The MCP server can read the database only while the API runs, because the API
