@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
@@ -17,6 +17,25 @@ class Transcriber(Protocol):
     name: str
 
     def transcribe(self, audio: Path, should_stop: Callable[[], bool]) -> str: ...
+
+
+def collect_text(segments: Iterable, should_stop: Callable[[], bool]) -> str:
+    """Join the segments' text, checking for a stop request after each one.
+
+    A stop ends the work early, but a transcript whose last segment is already decoded
+    is always returned. To find out whether anything is left, it reads one more segment,
+    so a stop can take up to one extra segment of work.
+    """
+    texts = []
+    iterator = iter(segments)
+    for segment in iterator:  # the decoding happens as the segments are read
+        texts.append(segment.text.strip())
+        if should_stop():
+            following = next(iterator, None)
+            if following is None:
+                break
+            raise StopRequested
+    return " ".join(texts).strip()
 
 
 def model_source(settings: Settings) -> str:
@@ -58,9 +77,4 @@ class WhisperTranscriber:
             vad_filter=True,
             condition_on_previous_text=False,
         )
-        texts = []
-        for segment in segments:  # the work happens as the segments are read
-            texts.append(segment.text.strip())
-            if should_stop():
-                raise StopRequested
-        return " ".join(texts).strip()
+        return collect_text(segments, should_stop)

@@ -13,6 +13,12 @@ def get(conn: sqlite3.Connection, id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM notes WHERE id = ?", (id,)).fetchone()
 
 
+def audio_in_use(conn: sqlite3.Connection, audio_path: str) -> bool:
+    """True if any note still points at this audio file."""
+    row = conn.execute("SELECT 1 FROM notes WHERE audio_path = ? LIMIT 1", (audio_path,))
+    return row.fetchone() is not None
+
+
 def effective_text(row: sqlite3.Row) -> str | None:
     """The edited transcript if one exists, otherwise the original."""
     edited = row["transcript_edited"]

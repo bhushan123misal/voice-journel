@@ -330,7 +330,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         audio_path = lifecycle.delete(conn, note_id)
         if audio_path is None:
             raise HTTPException(404, "No note with this id")
-        (settings.data_dir / audio_path).unlink(missing_ok=True)
+        # The phone may re-send the same note right after it was deleted. Remove the file
+        # only if no note uses it any more. The write lock keeps such an upload from
+        # slipping in between the check and the removal.
+        with transaction(conn):
+            if not notes.audio_in_use(conn, audio_path):
+                (settings.data_dir / audio_path).unlink(missing_ok=True)
         return Response(status_code=204)
 
     @private.post("/notes/{note_id}/retry")

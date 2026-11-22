@@ -330,3 +330,26 @@ def test_startup_tolerates_stray_entries_in_incoming(settings):
         assert test_client.get("/v1/healthz").status_code == 200
     assert (settings.incoming_dir / "stray-folder").is_dir()
     assert not (settings.incoming_dir / "old.part").exists()
+
+
+def test_reupload_right_after_delete_keeps_its_audio(client, db, settings, clip, monkeypatch):
+    """The phone re-sends a note in the moment between the delete's commit and the file removal."""
+    note_id = upload(client, clip).json()["id"]
+    real_delete = lifecycle.delete
+    audio_path = f"audio/2026/11/{note_id}.m4a"
+
+    def delete_then_reupload(conn, deleted_id):
+        result = real_delete(conn, deleted_id)
+        # The same note arrives again: a new file at the same path and a new pending row.
+        (settings.data_dir / audio_path).write_bytes(clip)
+        lifecycle.insert_pending(
+            db, id=note_id, recorded_at="2026-11-22T01:35:00.000Z", timezone="Asia/Kolkata",
+            local_date="2026-11-22", duration_ms=2700, audio_path=audio_path,
+            audio_bytes=len(clip), audio_sha256="0" * 64, now=NOW,
+        )
+        return result
+
+    monkeypatch.setattr(lifecycle, "delete", delete_then_reupload)
+    assert client.delete(f"/v1/notes/{note_id}", headers=AUTH).status_code == 204
+    assert notes.get(db, note_id)["status"] == "pending"
+    assert (settings.data_dir / audio_path).read_bytes() == clip

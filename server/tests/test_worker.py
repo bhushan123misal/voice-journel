@@ -162,3 +162,40 @@ def test_worker_refuses_to_run_without_a_local_model(settings, tmp_path):
     (tmp_path / "models" / "small.en").mkdir(parents=True)
     found = transcriber_module.model_source(replace(settings, model_dir=tmp_path / "models"))
     assert found == str(tmp_path / "models" / "small.en")
+
+
+class Segment:
+    def __init__(self, text):
+        self.text = text
+
+
+def segments_that_stop(texts, stop_after):
+    """Fake faster-whisper segments. The stop flag is set while segment `stop_after` decodes."""
+    flag = {"stop": False}
+
+    def generate():
+        for index, text in enumerate(texts):
+            if index == stop_after:
+                flag["stop"] = True
+            yield Segment(text)
+
+    return generate(), lambda: flag["stop"]
+
+
+def test_stop_during_the_last_segment_keeps_the_transcript():
+    segments, should_stop = segments_that_stop(["Called", "mom."], stop_after=1)
+    assert transcriber_module.collect_text(segments, should_stop) == "Called mom."
+
+
+def test_stop_with_segments_left_stops():
+    segments, should_stop = segments_that_stop(["one", "two", "three"], stop_after=0)
+    with pytest.raises(StopRequested):
+        transcriber_module.collect_text(segments, should_stop)
+
+
+def test_silent_clip_is_done_with_empty_text(settings, conn, add_note):
+    """Planned behaviour: no speech gives a done note with empty text (the app shows it)."""
+    note_id = add_note()
+    make_worker(settings, conn, FakeTranscriber(result="")).run_once()
+    row = notes.get(conn, note_id)
+    assert (row["status"], notes.effective_text(row)) == ("done", "")

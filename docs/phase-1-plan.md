@@ -181,8 +181,11 @@ created_at, updated_at.
 - A locked or busy database is retried for a few seconds. If it stays unavailable, the
   worker exits, Docker restarts it, and the reset at start recovers the note.
 - At start: reset every transcribing note.
-- On a stop signal: the worker finishes the current segment, then calls fail on the
-  note, so the attempt counts as SPEC section 5 requires, and exits.
+- On a stop signal: the worker finishes the current segment. If that was the last one,
+  the transcript is saved as usual. Otherwise it calls fail on the note, so the attempt
+  counts as SPEC section 5 requires, and exits.
+- Delete removes the audio file only if no note uses it any more, so a note that the
+  phone re-sends right after a delete keeps its new file.
 - A side thread writes the time to `worker.heartbeat` every 10 seconds.
 
 **Check:**
