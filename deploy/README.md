@@ -22,6 +22,7 @@ and claude.ai is open question 10.10 in the spec.
   are gitignored.
 - `check.sh`: checks a running stack (see below).
 - `server-setup.sh`: the one-time setup of a fresh Ubuntu 24.04 server.
+- `lan.sh`, `compose.lan.yaml`, `Caddyfile.lan`: the laptop trial with the phone.
 - `backup.sh`, `restore.sh`, `backup.env.example`: the nightly backup to Backblaze B2
   and the restore drill (see "Backups").
 - `monitor.sh`: the checks behind the alert emails, run by
@@ -73,6 +74,14 @@ docker compose ps               # state and health of each container
 docker compose restart caddy    # after changing the Caddyfile
 docker compose down             # stop; the notes, audio, certificates and sign-ins stay
 ```
+
+## Try it with the phone, on the laptop
+
+`deploy/lan.sh` also serves the API at `https://<the Mac's Wi-Fi address>`, with Caddy's
+own certificate, so the iPhone on the same Wi-Fi can use this laptop as its server
+(`compose.lan.yaml` and `Caddyfile.lan`; never used on the server). `app/README.md`,
+"Try it on the iPhone with the laptop as the server", has the steps.
+`deploy/lan.sh off` puts Caddy back to normal.
 
 ## Set up the server
 

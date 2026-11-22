@@ -16,3 +16,6 @@ __pycache__/
 
 # The data folder of the containers on the laptop
 deploy/data/
+
+# The laptop trial (deploy/lan.sh)
+deploy/lan/
