@@ -31,7 +31,7 @@ database, and the Claude side never sees audio.
 | 2 | Claude connection: MCP server, GitHub sign-in | Built and checked on the laptop. Signing in from Claude needs the real server and a GitHub OAuth App |
 | 3 | Recording app, upload queue, backups | Built and tested without a phone. Needs a development build on the iPhone, the S3 bucket and a field test |
 | 4 | Notes in the app: list, play, edit, delete | Built with Phase 3. The check against Claude needs the phone |
-| 5 | Daily-use polish | Planned |
+| 5 | Daily-use polish | Retry, rate limits and the monitoring checks are built. The email sender (SPEC 10.1) and the vocabulary file (5.3) wait on decisions |
 
 ## Documents
 
