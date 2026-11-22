@@ -106,11 +106,13 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     // Throwing makes the recorder give up before it records anything.
     if (!store) throw new Error('The queue is not open yet.');
     recordingNow.current = clip.id;
-    // The row is written before anything else happens to the clip (step 3.4).
+    // The row, and the start time and zone next to the file, are written before
+    // anything else happens to the clip (step 3.4).
+    await files.writeMeta(clip.id, { startedAt: clip.startedAt, timeZone: clip.timeZone });
     await store.insert({ ...clip, durationMs: 0, state: 'recording', attempts: 0,
                          nextAttemptAt: 0, lastError: null });
     await refresh();
-  }, [refresh]);
+  }, [files, refresh]);
 
   const recordingFinished = useCallback(async (id: string, durationMs: number) => {
     recordingNow.current = null;
@@ -122,6 +124,7 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
   const recordingDiscarded = useCallback(async (id: string, file: string) => {
     recordingNow.current = null;
     if (files.exists(file)) files.remove(file);
+    files.removeMeta(id);
     await storeRef.current?.remove(id);
     await refresh();
   }, [files, refresh]);

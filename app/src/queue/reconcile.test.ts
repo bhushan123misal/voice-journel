@@ -5,14 +5,24 @@ import { makeClip, MemoryFiles, MemoryStore } from './testing';
 const NOW = Date.UTC(2026, 10, 22, 12, 0, 0);
 const ID = '6a5550bc-f704-4370-bed1-727524d1fb03';
 
-it('a file without a row gets a queued row, with its length estimated from its size', () => {
+it('a file without a row keeps its real time and zone from the details beside it', () => {
+  const meta = { startedAt: '2026-11-21T18:00:00.000Z', timeZone: 'America/New_York' };
+  const fixes = reconcile([], [{ name: `${ID}.m4a`, size: 40_000, modifiedAt: NOW }],
+                          'Europe/London', NOW, null, (id) => (id === ID ? meta : null));
+  expect(fixes).toEqual([{
+    kind: 'add',
+    clip: expect.objectContaining({ id: ID, state: 'queued', durationMs: 10_000, ...meta }),
+  }]);
+});
+
+it('without those details the time is a guess, so the clip is parked for me to check', () => {
   const fixes = reconcile([], [{ name: `${ID}.m4a`, size: 40_000, modifiedAt: NOW }],
                           'Europe/London', NOW);
   expect(fixes).toEqual([{
     kind: 'add',
-    clip: expect.objectContaining({ id: ID, state: 'queued', durationMs: 10_000,
-                                    timeZone: 'Europe/London',
-                                    startedAt: new Date(NOW - 10_000).toISOString() }),
+    clip: expect.objectContaining({ id: ID, state: 'parked', timeZone: 'Europe/London',
+                                    startedAt: new Date(NOW - 10_000).toISOString(),
+                                    lastError: expect.stringMatching(/time is a guess/) }),
   }]);
 });
 
@@ -49,6 +59,20 @@ it('the clip being recorded right now is not touched, row or file', () => {
     .toEqual([]);
 });
 
+it('details left behind by a clip that is gone are removed at launch', async () => {
+  const store = new MemoryStore();
+  const files = new MemoryFiles();
+  const queue = new UploadQueue(store, files, async () => ({ status: 201, body: '' }), {},
+                                () => NOW);
+  const kept = makeClip();
+  await store.insert(kept);
+  files.add(kept.file);
+  await files.writeMeta(kept.id, { startedAt: kept.startedAt, timeZone: kept.timeZone });
+  await files.writeMeta('gone', { startedAt: kept.startedAt, timeZone: 'UTC' });
+  await queue.reconcile('UTC');
+  expect(files.listMeta()).toEqual([kept.id]);
+});
+
 it('the queue applies the fixes, and the recovered clip is sent', async () => {
   const store = new MemoryStore();
   const files = new MemoryFiles();
@@ -58,6 +82,7 @@ it('the queue applies the fixes, and the recovered clip is sent', async () => {
     return { status: 200, body: '' };
   }, {}, () => NOW);
   files.add(`${ID}.m4a`, 40_000, NOW);
+  await files.writeMeta(ID, { startedAt: new Date(NOW - 10_000).toISOString(), timeZone: 'UTC' });
   const gone = makeClip();
   await store.insert(gone);
   expect(await queue.reconcile('UTC')).toBe(2);
@@ -65,4 +90,5 @@ it('the queue applies the fixes, and the recovered clip is sent', async () => {
   await queue.run();
   expect(sent).toEqual([ID]);
   expect(files.exists(`${ID}.m4a`)).toBe(false);
+  expect(files.readMeta(ID)).toBeNull();
 });

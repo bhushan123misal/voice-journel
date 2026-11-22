@@ -16,8 +16,9 @@
 # The result of the last run is written to <data folder>/backup.status, for example
 # "ok 2026-11-22T03:30:05Z" or "failed 2026-11-22T03:30:05Z upload of the database".
 set -euo pipefail
-# Cron starts with a bare PATH, and the AWS CLI installs into /usr/local/bin.
-export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
+# Cron starts with a bare PATH, and the AWS CLI installs into /usr/local/bin. Appended,
+# so a PATH set by the caller still wins.
+export PATH="$PATH:/usr/local/bin:/usr/bin:/bin"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DATA_DIR="$(cd "${DATA_DIR:-$HERE/data}" && pwd)"
 BUCKET="${BACKUP_BUCKET:?set BACKUP_BUCKET to the bucket name}"

@@ -1,5 +1,5 @@
 /** Fakes for tests: a store and a clips folder kept in memory. */
-import { Clip, ClipFileInfo, ClipFiles, ClipStore } from './types';
+import { Clip, ClipFileInfo, ClipFiles, ClipMeta, ClipStore } from './types';
 
 export class MemoryStore implements ClipStore {
   rows = new Map<string, Clip>();
@@ -32,6 +32,19 @@ export class MemoryFiles implements ClipFiles {
   }
   remove(name: string) {
     this.files.delete(name);
+  }
+  meta = new Map<string, ClipMeta>();
+  async writeMeta(id: string, meta: ClipMeta) {
+    this.meta.set(id, { ...meta });
+  }
+  readMeta(id: string) {
+    return this.meta.get(id) ?? null;
+  }
+  removeMeta(id: string) {
+    this.meta.delete(id);
+  }
+  listMeta() {
+    return [...this.meta.keys()];
   }
 }
 

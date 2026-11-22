@@ -38,11 +38,20 @@ export interface ClipStore {
 
 export type ClipFileInfo = { name: string; size: number; modifiedAt: number };
 
+/** Kept next to each clip as <id>.json, so a clip that loses its row keeps its day. */
+export type ClipMeta = { startedAt: string; timeZone: string };
+
 /** The clips folder. */
 export interface ClipFiles {
+  /** The audio files (.m4a). */
   list(): ClipFileInfo[];
   exists(name: string): boolean;
   remove(name: string): void;
+  writeMeta(id: string, meta: ClipMeta): Promise<void>;
+  readMeta(id: string): ClipMeta | null;
+  removeMeta(id: string): void;
+  /** Ids that have a .json file. */
+  listMeta(): string[];
 }
 
 export type UploadAnswer = { status: number; body: string };

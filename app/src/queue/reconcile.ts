@@ -1,5 +1,5 @@
 import { toIso } from '../lib/time';
-import { BYTES_PER_MS, Clip, ClipFileInfo, MAX_CLIP_MS, MIN_CLIP_MS } from './types';
+import { BYTES_PER_MS, Clip, ClipFileInfo, ClipMeta, MAX_CLIP_MS, MIN_CLIP_MS } from './types';
 
 /** What a launch finds wrong between the rows and the files, and what to do about it. */
 export type Fix =
@@ -28,6 +28,7 @@ export function reconcile(
   timeZone: string,
   now: number,
   recordingNow: string | null = null,
+  metaFor: (id: string) => ClipMeta | null = () => null,
 ): Fix[] {
   const fixes: Fix[] = [];
   const byName = new Map(files.map((f) => [f.name, f]));
@@ -54,23 +55,23 @@ export function reconcile(
       fixes.push({ kind: 'drop', id, file: file.name });
       continue;
     }
-    // The row is written when recording starts, so a file loses its row only when the
-    // app stops between the server's confirmation and the file's deletion. The server
-    // then has the note, with its real time and zone, and answers 200 whatever is
-    // sent here. So the start and the zone below are estimates that never matter for
-    // a clip the server already has.
+    // The start time and zone are written next to the file before recording starts,
+    // so the clip keeps its real day (rule 5). Only without that file are they
+    // estimated, and the clip is parked so I check it before it is sent.
+    const meta = metaFor(id);
     fixes.push({
       kind: 'add',
       clip: {
         id,
         file: file.name,
-        startedAt: toIso(new Date(file.modifiedAt - durationMs)),
-        timeZone,
+        startedAt: meta?.startedAt ?? toIso(new Date(file.modifiedAt - durationMs)),
+        timeZone: meta?.timeZone ?? timeZone,
         durationMs,
-        state: 'queued',
+        state: meta ? 'queued' : 'parked',
         attempts: 0,
         nextAttemptAt: now,
-        lastError: null,
+        lastError: meta ? null
+          : 'Found without its details, so its time is a guess. Send it again if it looks right.',
       },
     });
   }

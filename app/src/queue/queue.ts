@@ -29,8 +29,9 @@ export class UploadQueue {
 
   /** Fixes rows and files at launch (implementation plan, step 3.4). */
   async reconcile(timeZone: string, recordingNow: string | null = null): Promise<number> {
-    const fixes = reconcile(await this.store.all(), this.files.list(), timeZone, this.now(),
-                            recordingNow);
+    const rows = await this.store.all();
+    const fixes = reconcile(rows, this.files.list(), timeZone, this.now(), recordingNow,
+                            (id) => this.files.readMeta(id));
     for (const fix of fixes) {
       if (fix.kind === 'add') await this.store.insert(fix.clip);
       if (fix.kind === 'flag-missing') {
@@ -42,8 +43,16 @@ export class UploadQueue {
       }
       if (fix.kind === 'drop') {
         if (fix.file) this.files.remove(fix.file);
+        this.files.removeMeta(fix.id);
         await this.store.remove(fix.id);
       }
+    }
+    // Details left behind by a clip that is gone: the server confirmed it, or I
+    // discarded it, and the app stopped before this file went.
+    const kept = new Set([...rows.map((r) => r.id), ...fixes.map((f) => 'clip' in f ? f.clip.id : f.id),
+                          recordingNow]);
+    for (const id of this.files.listMeta()) {
+      if (!kept.has(id) && !this.files.exists(`${id}.m4a`)) this.files.removeMeta(id);
     }
     if (fixes.length) this.events.changed?.();
     return fixes.length;
@@ -91,6 +100,7 @@ export class UploadQueue {
     const clip = (await this.store.all()).find((c) => c.id === id);
     if (!clip || (clip.state !== 'parked' && clip.state !== 'missing')) return;
     if (this.files.exists(clip.file)) this.files.remove(clip.file);
+    this.files.removeMeta(id);
     await this.store.remove(id);
     this.events.changed?.();
   }
@@ -137,6 +147,7 @@ export class UploadQueue {
       // launch finds a file with no row and sends it again; the server answers 200.
       await this.store.remove(clip.id);
       if (this.files.exists(clip.file)) this.files.remove(clip.file);
+      this.files.removeMeta(clip.id);
       this.events.settingsWarning?.(null);
     } else if (outcome.kind === 'park') {
       await this.store.update(clip.id, { state: 'parked', lastError: outcome.reason });

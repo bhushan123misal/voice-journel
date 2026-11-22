@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 
-import { ClipFileInfo, ClipFiles } from './types';
+import { ClipFileInfo, ClipFiles, ClipMeta } from './types';
 
 /**
  * expo-audio records straight into <documents>/ExpoAudio/<id>.m4a, so the clip is in
@@ -35,5 +35,37 @@ export class DocumentClipFiles implements ClipFiles {
   remove(name: string): void {
     const file = clipFile(name);
     if (file.exists) file.delete();
+  }
+
+  async writeMeta(id: string, meta: ClipMeta): Promise<void> {
+    const folder = clipsDirectory();
+    if (!folder.exists) folder.create({ intermediates: true });
+    const file = clipFile(`${id}.json`);
+    if (!file.exists) file.create();
+    await file.write(JSON.stringify(meta));
+  }
+
+  readMeta(id: string): ClipMeta | null {
+    const file = clipFile(`${id}.json`);
+    if (!file.exists) return null;
+    try {
+      const meta = JSON.parse(file.textSync()) as Partial<ClipMeta>;
+      return typeof meta.startedAt === 'string' && typeof meta.timeZone === 'string'
+        ? { startedAt: meta.startedAt, timeZone: meta.timeZone } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  removeMeta(id: string): void {
+    this.remove(`${id}.json`);
+  }
+
+  listMeta(): string[] {
+    const folder = clipsDirectory();
+    if (!folder.exists) return [];
+    return folder.list()
+      .filter((entry): entry is File => entry instanceof File && entry.name.endsWith('.json'))
+      .map((file) => file.name.slice(0, -'.json'.length));
   }
 }

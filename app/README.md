@@ -12,8 +12,9 @@ TypeScript, development build. Four screens:
 
 ## How a clip gets to the server
 
-1. Recording starts: a queue row (id, start time, time zone) is written first, then
-   expo-audio records AAC, mono, 16 kHz, 32 kbps straight into
+1. Recording starts: a queue row (id, start time, time zone) and a small
+   `<id>.json` file with the start time and zone are written first, then expo-audio
+   records AAC, mono, 16 kHz, 32 kbps straight into
    `<documents>/ExpoAudio/<id>.m4a`. Clips under 500 ms are dropped, and recording
    stops by itself at 30 minutes.
 2. Recording stops: the row gets the length and joins the queue.
@@ -24,9 +25,10 @@ TypeScript, development build. Four screens:
    - Anything else: it tries again after 5 s, 10 s, 20 s … up to 5 minutes, and never
      gives up. A clip waiting for a retry holds back the clips behind it, so they
      arrive in order. 401, 403 and 404 also show a warning about the settings.
-4. At every launch the rows and files are compared: a file without a row gets one,
-   a row without a file is flagged, and a recording cut off by the app stopping is
-   queued.
+4. At every launch the rows and files are compared: a file without a row gets one
+   again, with its real time and zone from `<id>.json` (or parked for me to check, if
+   that file is gone too); a row without a file is flagged; and a recording cut off
+   by the app stopping is queued.
 
 The queue runs after each recording, when the app starts, and when it comes back to
 the front. iOS runs no timers for a suspended app, so retry delays only count while
