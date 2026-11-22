@@ -57,9 +57,13 @@ and the server running in Docker on the Mac. The phone must be on the same Wi-Fi
    profile (Settings, "Profile Downloaded"). Then Settings, General, About, Certificate
    Trust Settings: turn on full trust for "Caddy Local Authority". Without this, the app
    cannot reach the server over HTTPS.
-3. Install Expo Go from the App Store.
-4. `app/scripts/expo-go.sh`, then scan the QR code with the iPhone's camera.
-5. In the app's Settings: the address and token from step 1, "Test connection", "Save".
+3. Install Expo Go from the App Store. Make a free Expo account (expo.dev/signup) and
+   sign in to it in Expo Go (the account icon, top right). On a real iPhone, Expo Go
+   opens a project only when it and the Expo CLI use the same account.
+4. Once, on the Mac: `app/scripts/expo-go.sh login`, with the same account. The
+   sign-in is kept in `~/.expo`. (`app/scripts/expo-go.sh whoami` shows who is signed in.)
+5. `app/scripts/expo-go.sh`, then scan the QR code with the iPhone's camera.
+6. In the app's Settings: the address and token from step 1, "Test connection", "Save".
    Then record.
 
 When the trial is over, remove the profile from the phone (Settings, General, VPN &
