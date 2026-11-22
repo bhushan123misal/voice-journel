@@ -23,6 +23,7 @@ from diary.core import lifecycle, notes
 from diary.core.db import connect, transaction
 from diary.core.lifecycle import Outcome
 from diary.core.migrate import migrate
+from diary.core.ratelimit import RateLimit
 from diary.core.settings import Settings, load_settings
 from diary.core.timeutil import local_date, parse_instant, to_iso, utc_now_iso, valid_timezone
 
@@ -143,6 +144,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_body_size=MAX_BODY_BYTES,
     )
     app.add_middleware(TokenGuard, token=settings.app_token)
+    # Added last, so it runs first: guessing the token is limited too (step 5.4).
+    app.add_middleware(RateLimit, per_minute=settings.rate_limit_per_minute, exempt=OPEN_PATHS)
 
     def get_conn():
         conn = connect(settings.db_path)

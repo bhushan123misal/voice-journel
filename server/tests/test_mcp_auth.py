@@ -143,3 +143,25 @@ def test_the_sign_in_store_is_kept_in_the_state_folder(mcp_settings):
 def test_bad_settings_stop_the_server_from_starting(change, message):
     with pytest.raises(RuntimeError, match=message):
         load_mcp_settings({**ENV, **change})
+
+
+def test_the_mcp_server_limits_each_client(mcp_settings):
+    from starlette.middleware import Middleware
+
+    from diary.core.ratelimit import RateLimit
+
+    server = build_server(mcp_settings.db_path, auth=build_auth(mcp_settings))
+    app = server.http_app(path="/mcp", host_origin_protection=True,
+                          allowed_hosts=[mcp_settings.host],
+                          allowed_origins=[mcp_settings.base_url],
+                          middleware=[Middleware(RateLimit, per_minute=2)])
+
+    async def go():
+        async with run_asgi_lifespan(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport,
+                                         base_url=f"https://{HOST}") as client:
+                answers = [await client.post("/mcp", json=INITIALIZE, headers=MCP_HEADERS)
+                           for _ in range(3)]
+                return [answer.status_code for answer in answers]
+    assert asyncio.run(go()) == [401, 401, 429]

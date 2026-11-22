@@ -23,6 +23,7 @@ and claude.ai is open question 10.10 in the spec.
 - `check.sh`: checks a running stack (see below).
 - `backup.sh`, `restore.sh`, `backup-role-policy.json`: the nightly backup to S3 and
   the restore drill (see "Backups").
+- `monitor.sh`: the checks behind the monitoring alerts (see "Monitoring").
 
 ## Run it on the laptop
 
@@ -125,6 +126,24 @@ checked without AWS. The test workflow runs it on every pull request.
 A note deleted on the server keeps its audio and old database copies in the bucket.
 That follows from never deleting, and it is part of the open question about keeping
 audio.
+
+## Monitoring
+
+`monitor.sh` has the checks behind the alerts of step 5.2. It prints one line per
+problem and exits 1 if there is any:
+
+- from anywhere: `/healthz` answers, the database opens, the worker's heartbeat is
+  under 2 minutes old, and no note has waited over an hour to be transcribed;
+- on the server, with the data folder: last night's backup succeeded and is under
+  26 hours old, and the disk is under 90% full.
+
+```sh
+BASE_URL=https://api.<domain>/v1 deploy/monitor.sh
+```
+
+What runs it and sends the email is still open (SPEC 10.1). Whatever is chosen only
+has to run this every few minutes and mail its output when it exits 1. The "from
+outside" check needs a machine other than the server.
 
 ## Notes
 

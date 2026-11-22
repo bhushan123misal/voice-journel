@@ -61,6 +61,7 @@ APP_TOKEN="$APP_TOKEN" scripts/e2e.sh
 | `WHISPER_MODEL` | Worker | `small.en` (default) or `base.en` |
 | `WHISPER_MODEL_DIR` | Worker | Folder that holds the downloaded models. Required: the worker never downloads one |
 | `WHISPER_THREADS` | Worker | CPU threads for transcription. Default 2 |
+| `RATE_LIMIT_PER_MINUTE` | API, MCP server | Requests per minute for each client, then 429. Default 120 |
 | `MCP_BASE_URL` | MCP server | Its public address, such as `https://mcp.<domain>` |
 | `ALLOWED_GITHUB_USER_ID` | MCP server | The one GitHub account that gets answers, by numeric ID |
 | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | MCP server | The GitHub OAuth App |

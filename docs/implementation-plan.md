@@ -439,6 +439,21 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
 - Limit requests per minute on the API and on the MCP server.
 - Caddy needs an extra module for this. Limiting inside the two Python apps avoids that.
 
+**Built on 2026-11-22**
+
+- 5.1: the retry button is on the note detail screen of a failed note (built with
+  Phase 3).
+- 5.2: `deploy/monitor.sh` has every check listed above and exits 1 with one line per
+  problem. Tested against the laptop's containers: a stopped worker, a failed backup
+  and an unreachable server are each reported. What sends the email is still open
+  (SPEC 10.1), so nothing is scheduled.
+- 5.3: not built. The plan says to ask first where the file lives and how I edit it.
+- 5.4: `server/diary/core/ratelimit.py`, one bucket per client address (the last
+  `X-Forwarded-For` entry, which Caddy sets), 120 requests a minute by default
+  (`RATE_LIMIT_PER_MINUTE`), then 429 with `Retry-After`. On the API it runs before
+  the token check, so token guesses are limited too; `/v1/healthz` is never limited.
+  Through Caddy on the laptop, a burst of 125 got 123 answers and then 429.
+
 **Done when**
 
 - [ ] A failed note can be retried from the app.
