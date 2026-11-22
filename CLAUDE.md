@@ -53,3 +53,14 @@ uv run ruff check .
   mounts only `/data/db` read-only, and each container reads only its own env file.
 - `./check.sh` checks a running stack: end to end through Caddy, no network for the
   worker, and a read-only MCP server that asks for a sign-in.
+
+## Working in `app/`
+
+- Expo SDK 58. Add libraries only with `npx expo install`, and only those in SPEC 2.2;
+  ask before any other. Two more are there because spec items need them:
+  `expo-asset` (a required peer of expo-audio) and `expo-dev-client` (the development
+  build). Adding them to the list in SPEC 2.2 is for me to approve.
+- The upload queue follows SPEC 2.2 exactly: delete the local file only after 201 or
+  200, park on 400/409/413/415/422, retry everything else forever.
+- `npx tsc --noEmit`, `npx eslint src` and `npx jest` must pass (`app/README.md` has
+  the Docker command, because this Mac has no Node).

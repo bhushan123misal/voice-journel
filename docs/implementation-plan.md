@@ -351,6 +351,23 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
 - Recording without opening the app is a much bigger step (SPEC 10.8). Do not
   start it without asking me.
 
+**Built on 2026-11-22, checked without a phone**
+
+- 3.1: `deploy/backup.sh`, `deploy/restore.sh` and `deploy/backup-role-policy.json`.
+  `deploy/tests/backup-test.sh` backs up and restores against a fake S3 folder, and a
+  drill on the laptop's container data rebuilt it with every audio file matching.
+  Creating the bucket and the role, and the real drill, need the AWS account.
+- 3.2 to 3.5 and 3.7 (the link): the app in `app/`. Typecheck, lint, 56 unit tests
+  and an iOS bundle pass. The queue logic (order, park, retry, reconcile) is tested
+  with an in-memory store. The queue row is written when recording starts, so even a
+  recording cut off by the app stopping is kept.
+- Not built: starting the queue when the network returns (needs `expo-network`, not in
+  the spec's list), `expo-background-task` and the Lock Screen control (the plan says
+  to ask first).
+- Not checked: anything on a real iPhone. This Mac has no Xcode, so there was no
+  simulator either. Steps 3.2 (how the app gets onto the phone) and 3.6 (field test)
+  are mine to do.
+
 **Done when**
 
 - [ ] A restore drill has rebuilt the server's data from the bucket.
@@ -383,6 +400,12 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
 **4.3 Check against Claude**
 
 - Compare the app's list for one day with Claude's answer for the same day.
+
+**Built on 2026-11-22**
+
+- 4.1 and 4.2 are in the app: the Notes list merges the server's notes with the clips
+  still on the phone, by local date, and the detail screen plays, corrects and
+  deletes. Step 4.3 needs the phone and Claude together.
 
 **Done when**
 
