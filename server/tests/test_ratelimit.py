@@ -41,6 +41,14 @@ def test_each_client_has_its_own_bucket():
     assert limiter.check("b") == 0
 
 
+def test_the_client_table_never_grows_past_its_cap():
+    limiter = RateLimiter(60, Clock(), max_clients=3)
+    for n in range(10):
+        limiter.check(f"client-{n}")
+        assert len(limiter._buckets) <= 3
+    assert "client-9" in limiter._buckets
+
+
 def test_the_client_is_the_address_caddy_forwards():
     def scope(headers, client=("172.20.0.2", 5000)):
         return {"headers": headers, "client": client}

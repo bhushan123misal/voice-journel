@@ -27,9 +27,11 @@ class _Bucket:
 
 
 class RateLimiter:
-    def __init__(self, per_minute: int, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, per_minute: int, clock: Callable[[], float] = time.monotonic,
+                 max_clients: int = MAX_CLIENTS) -> None:
         if per_minute < 1:
             raise ValueError("per_minute must be at least 1")
+        self.max_clients = max_clients
         self.capacity = float(per_minute)
         self.rate = per_minute / 60.0
         self.clock = clock
@@ -41,8 +43,12 @@ class RateLimiter:
         now = self.clock()
         bucket = self._buckets.get(key)
         if bucket is None:
-            if len(self._buckets) >= MAX_CLIENTS:
+            if len(self._buckets) >= self.max_clients:
                 self._forget_full(now)
+            # Still full, for example many addresses in one minute: the client seen
+            # first goes. At worst it starts again with a full bucket.
+            while len(self._buckets) >= self.max_clients:
+                del self._buckets[next(iter(self._buckets))]
             bucket = self._buckets[key] = _Bucket(self.capacity, now)
         else:
             bucket.tokens = min(self.capacity, bucket.tokens + (now - bucket.updated) * self.rate)

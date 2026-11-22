@@ -22,22 +22,34 @@ problems=()
 health="$(curl -s --max-time 15 -w '\n%{http_code}' "$BASE_URL/healthz")"
 code="${health##*$'\n'}"
 body="${health%$'\n'*}"
-if [ "$code" != 200 ]; then
+# 200 is healthy; 503 means the server answered but cannot open its database.
+if [ "$code" != 200 ] && [ "$code" != 503 ]; then
   problems+=("The server did not answer /healthz (HTTP ${code:-none}).")
 else
-  read -r database heartbeat waiting < <(printf '%s' "$body" | python3 -c '
+  # The answer is read as data, never run as code. The limits come in as arguments.
+  while IFS= read -r line; do
+    [ -n "$line" ] && problems+=("$line")
+  done < <(printf '%s' "$body" | python3 -c '
 import json, sys
-h = json.load(sys.stdin)
-print(h.get("database"), h.get("worker_heartbeat_age_s"), h.get("oldest_unfinished_age_s"))')
-  [ "$database" = True ] || problems+=("The server cannot open its database.")
-  if [ "$heartbeat" = None ]; then
-    problems+=("The worker has never written a heartbeat.")
-  elif python3 -c "import sys; sys.exit(not $heartbeat > $HEARTBEAT_MAX_S)"; then
-    problems+=("The worker's heartbeat is ${heartbeat%.*} s old: the worker is not running.")
-  fi
-  if [ "$waiting" != None ] && python3 -c "import sys; sys.exit(not $waiting > $WAIT_MAX_MIN * 60)"; then
-    problems+=("A note has waited $(( ${waiting%.*} / 60 )) minutes to be transcribed.")
-  fi
+max_heartbeat, max_wait_min = float(sys.argv[1]), float(sys.argv[2])
+try:
+    health = json.loads(sys.stdin.read())
+    assert isinstance(health, dict)
+except (ValueError, AssertionError):
+    print("The /healthz answer could not be read.")
+    sys.exit()
+if health.get("database") is not True:
+    print("The server cannot open its database.")
+    sys.exit()
+heartbeat = health.get("worker_heartbeat_age_s")
+if not isinstance(heartbeat, (int, float)):
+    print("The worker has never written a heartbeat.")
+elif heartbeat > max_heartbeat:
+    print(f"The worker heartbeat is {int(heartbeat)} s old: the worker is not running.")
+waiting = health.get("oldest_unfinished_age_s")
+if isinstance(waiting, (int, float)) and waiting > max_wait_min * 60:
+    print(f"A note has waited {int(waiting // 60)} minutes to be transcribed.")
+' "$HEARTBEAT_MAX_S" "$WAIT_MAX_MIN")
 fi
 
 if [ -d "$DATA_DIR" ]; then
@@ -46,9 +58,11 @@ if [ -d "$DATA_DIR" ]; then
     problems+=("No backup has run yet ($status_file is missing).")
   else
     read -r result when step < "$status_file"
-    age_h="$(python3 -c "
+    age_h="$(python3 -c '
+import sys
 from datetime import datetime, timezone
-print(int((datetime.now(timezone.utc) - datetime.fromisoformat('$when'.replace('Z', '+00:00'))).total_seconds() // 3600))" 2>/dev/null || echo 9999)"
+when = datetime.fromisoformat(sys.argv[1].replace("Z", "+00:00"))
+print(int((datetime.now(timezone.utc) - when).total_seconds() // 3600))' "$when" 2>/dev/null || echo 9999)"
     if [ "$result" != ok ]; then
       problems+=("The last backup failed during: ${step:-unknown step} ($when).")
     elif [ "$age_h" -gt "$BACKUP_MAX_H" ]; then
