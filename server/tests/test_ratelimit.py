@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
 from fastapi.testclient import TestClient
 
 from diary.api.app import create_app
 from diary.core.ratelimit import RateLimiter, client_key
+from diary.core.settings import load_settings
+from diary.mcp.auth import load_mcp_settings
 from tests.conftest import TOKEN
+from tests.test_mcp_auth import ENV as MCP_ENV
 
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
@@ -81,3 +85,11 @@ def test_guessing_the_token_is_limited_too(settings, conn):
                                                      "X-Forwarded-For": "192.0.2.1"}).status_code
                    for _ in range(4)]
     assert guesses == [401, 401, 401, 429]
+
+
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_a_limit_below_one_stops_either_server_from_starting(value):
+    with pytest.raises(RuntimeError, match="at least 1"):
+        load_settings({"RATE_LIMIT_PER_MINUTE": value})
+    with pytest.raises(RuntimeError, match="at least 1"):
+        load_mcp_settings({**MCP_ENV, "RATE_LIMIT_PER_MINUTE": value})

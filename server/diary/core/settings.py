@@ -37,11 +37,14 @@ class Settings:
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = os.environ if env is None else env
     model_dir = env.get("WHISPER_MODEL_DIR")
+    per_minute = int(env.get("RATE_LIMIT_PER_MINUTE", "120"))
+    if per_minute < 1:
+        raise RuntimeError("RATE_LIMIT_PER_MINUTE must be at least 1")
     return Settings(
         data_dir=Path(env.get("DIARY_DATA_DIR", "/data")),
         app_token=env.get("APP_TOKEN", ""),
         whisper_model=env.get("WHISPER_MODEL", "small.en"),
         model_dir=Path(model_dir) if model_dir else None,
         cpu_threads=int(env.get("WHISPER_THREADS", "2")),
-        rate_limit_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", "120")),
+        rate_limit_per_minute=per_minute,
     )
