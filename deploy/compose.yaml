@@ -73,6 +73,8 @@ services:
     volumes: [*data]
     # No network at all (CLAUDE.md rule 6): the models are in the image.
     network_mode: none
+    # Only the start order. The worker itself waits until the API has applied the
+    # migrations (wait_for_schema), so it never sees a database without tables.
     depends_on: [api]
     # Time to finish the segment it is on before Docker kills it.
     stop_grace_period: 60s

@@ -19,8 +19,14 @@ ID="$(uuidgen | tr 'A-Z' 'a-z')"
 TIMEZONE="${TIMEZONE:-$(readlink /etc/localtime 2>/dev/null | sed 's#.*/zoneinfo/##' || true)}"
 [ -n "$TIMEZONE" ] || { echo "Set TIMEZONE to your time zone, for example TIMEZONE=Asia/Kolkata"; exit 1; }
 DURATION_MS="$(uv run python -c 'import av, sys
-with av.open(sys.argv[1]) as c:
-    print(max(500, int(c.duration / 1000)))' "$FILE")"
+try:
+    with av.open(sys.argv[1]) as c:
+        length = c.duration  # microseconds, or None if the file does not say
+except (av.error.FFmpegError, OSError):
+    length = None
+if length is None:
+    sys.exit(f"Could not read the length of {sys.argv[1]}. Is it an audio recording?")
+print(max(500, length // 1000))' "$FILE")"
 
 echo "Uploading $(basename "$FILE") ($((DURATION_MS / 1000)) s)..."
 STATUS="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/notes" -H "$AUTH" \
