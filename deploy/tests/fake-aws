@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""A stand-in for the three `aws s3` commands the backup scripts use, for tests.
+
+s3://<bucket>/<key> maps to $FAKE_S3/<bucket>/<key>. Like the server's role, it
+never deletes anything.
+
+    aws s3 cp <src> <dst> [--only-show-errors]
+    aws s3 sync <src> <dst> [--exclude <pattern>] [--only-show-errors]
+    aws s3 ls s3://<bucket>/<prefix>/
+"""
+
+import fnmatch
+import os
+import shutil
+import sys
+from pathlib import Path
+
+ROOT = Path(os.environ["FAKE_S3"])
+
+
+def local(path: str) -> Path:
+    if path.startswith("s3://"):
+        return ROOT / path[len("s3://"):]
+    return Path(path)
+
+
+def main(args: list[str]) -> int:
+    if args[:1] != ["s3"] or len(args) < 3:
+        print(f"fake-aws: unsupported: {args}", file=sys.stderr)
+        return 2
+    command, rest = args[1], [a for a in args[2:] if a != "--only-show-errors"]
+    excludes = [rest[i + 1] for i, a in enumerate(rest) if a == "--exclude"]
+    rest = [a for i, a in enumerate(rest) if a != "--exclude" and
+            (i == 0 or rest[i - 1] != "--exclude")]
+    if command == "cp":
+        src, dst = map(local, rest)
+        if not src.is_file():
+            print(f"fake-aws: no such object {rest[0]}", file=sys.stderr)
+            return 1
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+        return 0
+    if command == "sync":
+        src, dst = map(local, rest)
+        for file in src.rglob("*"):
+            relative = file.relative_to(src).as_posix()
+            if not file.is_file() or any(fnmatch.fnmatch(relative, p) for p in excludes):
+                continue
+            target = dst / relative
+            if target.is_file() and target.stat().st_size == file.stat().st_size:
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, target)
+        return 0
+    if command == "ls":
+        folder = local(rest[0])
+        for entry in sorted(folder.iterdir()) if folder.is_dir() else []:
+            print(f"                           PRE {entry.name}/" if entry.is_dir()
+                  else f"2026-01-01 00:00:00 {entry.stat().st_size} {entry.name}")
+        return 0
+    print(f"fake-aws: unsupported command {command}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

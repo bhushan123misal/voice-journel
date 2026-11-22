@@ -21,6 +21,8 @@ and claude.ai is open question 10.10 in the spec.
   copy each to the same name without `.example` and fill it in. The real env files
   are gitignored.
 - `check.sh`: checks a running stack (see below).
+- `backup.sh`, `restore.sh`, `backup-role-policy.json`: the nightly backup to S3 and
+  the restore drill (see "Backups").
 
 ## Run it on the laptop
 
@@ -88,6 +90,41 @@ This needs the server from step 1.7, with DNS for `mcp.<domain>`.
 
 Only the GitHub account with `ALLOWED_GITHUB_USER_ID` gets answers. Any other account
 can finish the sign-in, but every request it sends is refused.
+
+## Backups (on the real server)
+
+Nightly, `backup.sh` makes a sqlite3 `.backup` copy of `notes.db`, checks it, and
+uploads it to `s3://<bucket>/db/<date>/notes.db`. Then it syncs the audio folder to
+`s3://<bucket>/audio/`. It writes the result to `<data folder>/backup.status`.
+
+1. Create the S3 bucket: block all public access, turn on versioning and default
+   encryption, and add no lifecycle rule. Until SPEC section 9 decides about keeping
+   audio, nothing expires.
+2. Give the server's EC2 instance role the policy in `backup-role-policy.json`, with
+   `BUCKET_NAME` replaced. It can list the bucket and add objects, and is denied every
+   delete. No AWS keys are stored on the server.
+3. On the server, install the AWS CLI and `sqlite3`.
+4. As the user who owns the data folder (uid 1000, `ubuntu` on Ubuntu), run
+   `crontab -e` and add:
+
+   ```
+   30 3 * * * BACKUP_BUCKET=<bucket> $HOME/voice-journel/deploy/backup.sh >> $HOME/backup.log 2>&1
+   ```
+
+   The script refuses to run as anyone else, so SQLite never leaves files the
+   containers cannot write.
+5. Restore drill, once: with credentials that can read the bucket, run
+   `BACKUP_BUCKET=<bucket> deploy/restore.sh /tmp/restored`. It rebuilds a data folder
+   from the bucket alone and checks that every note's audio file is there with the
+   right SHA-256. To switch to it, stop the stack, set `DATA_DIR` in `deploy/.env` and
+   start the stack.
+
+`deploy/tests/backup-test.sh` runs both scripts against a fake S3 folder, so they can be
+checked without AWS. The test workflow runs it on every pull request.
+
+A note deleted on the server keeps its audio and old database copies in the bucket.
+That follows from never deleting, and it is part of the open question about keeping
+audio.
 
 ## Notes
 
