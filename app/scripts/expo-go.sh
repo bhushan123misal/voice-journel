@@ -15,8 +15,11 @@ mkdir -p "$HOME/.expo"
 EXPO_HOME=(-v "$HOME/.expo":/root/.expo)
 case "${1:-}" in
   login|logout|whoami)
+    # The container has no browser, so login asks for the username and password here.
+    extra=()
+    [ "$1" = login ] && extra=(--no-browser)
     exec docker run --rm -it "${EXPO_HOME[@]}" -v "$PWD":/app -w /app -e EXPO_NO_TELEMETRY=1 \
-      node:24-trixie-slim npx expo "$1" ;;
+      node:24-trixie-slim npx expo "$1" ${extra[@]+"${extra[@]}"} ;;
 esac
 LAN_IP="${LAN_IP:-$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || true)}"
 [ -n "$LAN_IP" ] || { echo "No Wi-Fi address found. Set LAN_IP=<the Mac's address>."; exit 1; }
