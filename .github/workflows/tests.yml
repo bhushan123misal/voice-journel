@@ -42,8 +42,9 @@ jobs:
           enable-cache: true
       - run: command -v sqlite3 || (sudo apt-get update -q && sudo apt-get install -y -q sqlite3)
       - run: cd server && uv sync --locked
-      # backup.sh and restore.sh against a fake S3 folder.
+      # backup.sh and restore.sh against a fake S3 folder, monitor.sh against a fake /healthz.
       - run: deploy/tests/backup-test.sh
+      - run: deploy/tests/monitor-test.sh
 
   app:
     runs-on: ubuntu-latest

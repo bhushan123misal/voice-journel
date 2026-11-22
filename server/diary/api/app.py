@@ -209,7 +209,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "oldest_unfinished_age_s": oldest_age,
             "backup_ok": backup_ok,
             "backup_age_h": backup_age,
-            "disk_used_pct": round(100 * disk.used / disk.total) if disk.total else None,
+            # As df shows it: blocks reserved for root count as used.
+            "disk_used_pct": (round(100 * disk.used / (disk.used + disk.free))
+                              if disk.used + disk.free else None),
         }
 
     @private.post("/notes")

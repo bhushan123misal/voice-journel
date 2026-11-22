@@ -47,13 +47,32 @@ echo "$OWNER ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-voice-diary
 chmod 440 /etc/sudoers.d/90-voice-diary
 visudo -cq
 install -d -m 700 -o "$OWNER" -g "$(id -gn "$OWNER")" "$HOME_DIR/.ssh"
-if [ -s /root/.ssh/authorized_keys ] && [ ! -s "$HOME_DIR/.ssh/authorized_keys" ]; then
-  install -m 600 -o "$OWNER" -g "$(id -gn "$OWNER")" /root/.ssh/authorized_keys \
-    "$HOME_DIR/.ssh/authorized_keys"
+# Every key root has is added to the user's own keys, even if the user had others.
+USER_KEYS="$HOME_DIR/.ssh/authorized_keys"
+touch "$USER_KEYS"
+if [ -f /root/.ssh/authorized_keys ]; then
+  while IFS= read -r key || [ -n "$key" ]; do
+    if [ -n "$key" ] && ! grep -qxF -- "$key" "$USER_KEYS"; then
+      printf '%s\n' "$key" >> "$USER_KEYS"
+    fi
+  done < /root/.ssh/authorized_keys
+fi
+chown "$OWNER:$(id -gn "$OWNER")" "$USER_KEYS"
+chmod 600 "$USER_KEYS"
+
+# Root logins go off only when every key that can log in as root now also works for
+# the user, so the key I logged in with keeps working.
+all_copied=yes
+if [ -f /root/.ssh/authorized_keys ]; then
+  while IFS= read -r key || [ -n "$key" ]; do
+    if [ -n "$key" ] && ! grep -qxF -- "$key" "$USER_KEYS"; then
+      all_copied=no
+    fi
+  done < /root/.ssh/authorized_keys
 fi
 
 echo "== SSH: keys only, no root"
-if [ -s "$HOME_DIR/.ssh/authorized_keys" ]; then
+if [ -s "$USER_KEYS" ] && [ -s /root/.ssh/authorized_keys ] && [ "$all_copied" = yes ]; then
   cat > /etc/ssh/sshd_config.d/99-voice-diary.conf <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
@@ -62,8 +81,8 @@ EOF
   systemctl reload ssh
   echo "Root and password logins are off. Log in as: ssh $OWNER@<server ip>"
 else
-  echo "No SSH key found for root, so logins were left as they are."
-  echo "Add a key to $HOME_DIR/.ssh/authorized_keys, then run this script again."
+  echo "Root has no SSH key, or not every key could be given to $OWNER, so logins were"
+  echo "left as they are. Check $USER_KEYS, then run this script again."
 fi
 
 cat <<'EOF'
