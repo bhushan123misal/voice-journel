@@ -27,7 +27,7 @@ database, and the Claude side never sees audio.
 | Phase | What | Status |
 |---|---|---|
 | Design | Spec, architecture diagrams, implementation plan | Done |
-| 1 | Server core: database, API, transcription worker | In progress. Steps 1.1 to 1.4 are built and tested on the laptop, in review on branch `phase-1-server-core` |
+| 1 | Server core: database, API, transcription worker | In progress. Steps 1.1 to 1.4 are merged (PR #1). Next: containers, speed test, first deploy |
 | 2 | Claude connection: MCP server, GitHub sign-in | Planned |
 | 3 | Recording app, upload queue, backups | Planned |
 | 4 | Notes in the app: list, play, edit, delete | Planned |
@@ -45,7 +45,7 @@ database, and the Claude side never sees audio.
 ```
 docs/       spec, architecture diagrams, plans
 server/     Python 3.12 server: shared core, App API, transcription worker
-            (arrives with the Phase 1 pull request; see server/README.md)
+            (see server/README.md)
 app/        Expo iPhone app (Phase 3)
 .github/    the Claude review workflow
 ```
