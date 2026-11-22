@@ -15,6 +15,7 @@ class Settings:
     whisper_model: str = "small.en"
     model_dir: Path | None = None
     cpu_threads: int = 2
+    rate_limit_per_minute: int = 120
 
     @property
     def db_path(self) -> Path:
@@ -42,4 +43,5 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         whisper_model=env.get("WHISPER_MODEL", "small.en"),
         model_dir=Path(model_dir) if model_dir else None,
         cpu_threads=int(env.get("WHISPER_THREADS", "2")),
+        rate_limit_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", "120")),
     )

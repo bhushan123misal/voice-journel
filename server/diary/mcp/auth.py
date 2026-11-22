@@ -54,6 +54,7 @@ class McpSettings:
     github_client_secret: str
     jwt_signing_key: str
     storage_encryption_key: str
+    rate_limit_per_minute: int = 120
 
     @property
     def db_path(self) -> Path:
@@ -91,6 +92,7 @@ def load_mcp_settings(env: Mapping[str, str] | None = None) -> McpSettings:
         github_client_secret=env["GITHUB_CLIENT_SECRET"],
         jwt_signing_key=env["JWT_SIGNING_KEY"],
         storage_encryption_key=env["STORAGE_ENCRYPTION_KEY"],
+        rate_limit_per_minute=int(env.get("RATE_LIMIT_PER_MINUTE", "120")),
     )
 
 
