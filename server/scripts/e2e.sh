@@ -15,6 +15,17 @@ OTHER="$HERE/../tests/fixtures/gym.m4a"
 ID="$(uuidgen | tr 'A-Z' 'a-z')"
 AUTH="Authorization: Bearer $APP_TOKEN"
 
+# A failed or interrupted run must not leave its test note in the diary, where
+# Claude would read it as a real entry.
+DELETED=""
+cleanup() {
+  [ -n "$DELETED" ] && return
+  curl -s -o /dev/null -X DELETE "$BASE_URL/notes/$ID" -H "$AUTH" || true
+  echo "(removed the test note $ID)"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
 say_step() { printf '\n== %s\n' "$1"; }
 expect() { # expect <wanted status> <got status> <what>
   if [ "$1" != "$2" ]; then echo "FAIL: $3: wanted $1, got $2"; exit 1; fi
@@ -61,6 +72,7 @@ expect 206 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/notes/$ID/audio"
 
 say_step "delete"
 expect 204 "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$BASE_URL/notes/$ID" -H "$AUTH")" "delete"
+DELETED=1
 expect 404 "$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/notes/$ID" -H "$AUTH")" "get after delete"
 
 printf '\nAll end-to-end checks passed.\n'
