@@ -27,7 +27,7 @@ database, and the Claude side never sees audio.
 | Phase | What | Status |
 |---|---|---|
 | Design | Spec, architecture diagrams, implementation plan | Done |
-| 1 | Server core: database, API, transcription worker | In progress. Steps 1.1 to 1.4 are merged (PR #1). Step 1.5, the containers, is in review. Next: speed test, first deploy |
+| 1 | Server core: database, API, transcription worker | In progress. Steps 1.1 to 1.5 are merged (PRs #1 and #2): the server runs in containers behind Caddy. Left: the speed test (1.6) and the first deploy (1.7), which need an AWS account and the deploy decisions |
 | 2 | Claude connection: MCP server, GitHub sign-in | Planned |
 | 3 | Recording app, upload queue, backups | Planned |
 | 4 | Notes in the app: list, play, edit, delete | Planned |
