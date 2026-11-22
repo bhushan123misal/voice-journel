@@ -106,10 +106,11 @@ Four containers plus one shared data volume:
 
   The API and the worker mount all of `/data`. The MCP server mounts only `/data/db`,
   read-only, so it cannot see the audio and cannot change any data.
-- **Docker networks:** two internal networks. One joins Caddy and the API. The other
-  joins Caddy and the MCP server. The API and the MCP server cannot reach each other.
-  The worker joins neither. The MCP server's network allows the outbound connections
-  listed in section 6.
+- **Docker networks:** two internal networks. Internal means that neither has public
+  ports: only Caddy publishes 80 and 443. One joins Caddy and the API, and has no way
+  out to the internet. The other joins Caddy and the MCP server. The API and the MCP
+  server cannot reach each other. The worker joins neither. The MCP server's network
+  allows the outbound connections listed in section 6 (see section 10.10).
 - **Nightly backup job:** a cron job on the server itself, not a container (section 4.5).
 - **Private storage:** Caddy keeps its certificates, and the MCP server keeps its
   sign-in state, each in a small volume of its own. No other container mounts either.
@@ -297,6 +298,13 @@ These are gaps, not decisions. Each needs an answer before the phase that uses i
 9. **Costs outside the $33 a month:** the domain name, and the Apple Developer
    Program at $99 a year. Without that membership, the app has to be reinstalled
    every 7 days.
+10. **How the MCP server's outbound limit is enforced** (before the MCP server joins in
+    Phase 2). Section 6 allows it to reach only GitHub and claude.ai. A Docker network
+    reaches either the whole internet or nothing, so the network alone cannot keep
+    that limit. It needs something more, such as an outbound proxy or firewall rules
+    on the server. Until then the Claude-side network has full internet. In Phase 1
+    only Caddy is on it, which needs the internet for its public ports and its
+    certificates (10.7).
 
 ## 11. Changes from the original brief
 
@@ -370,3 +378,6 @@ All agreed on 2026-11-22. "Was" quotes or summarises the brief.
     while the app is open, and the quick trigger opens the app instead of recording
     behind the lock screen.
 23. A chat box in the app, with an agent behind it, is added to the Phase 6 list.
+24. Section 2.3 now says what "internal" means for the networks, and section 10.10
+    records that Docker alone cannot limit the MCP server to GitHub and claude.ai.
+    Found while building the containers in step 1.5.
