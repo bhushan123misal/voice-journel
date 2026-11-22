@@ -49,6 +49,8 @@ done < <(sqlite3 "$TARGET/db/notes.db" "SELECT id, audio_path, audio_sha256 FROM
 
 if [ "$missing" != 0 ]; then
   echo "Restored, but $missing of $checked notes have no good audio file." >&2
+  echo "A note deleted while that night's backup ran can cause this: it is in the" >&2
+  echo "database copy, but its audio was gone before the sync. Check the notes above." >&2
   exit 1
 fi
 echo "Restored $checked notes into $TARGET. The database is intact and every audio file matches."

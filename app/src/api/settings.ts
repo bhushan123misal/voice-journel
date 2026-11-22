@@ -8,18 +8,21 @@ export type ServerSettings = { serverUrl: string; token: string };
 const OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK,
 };
-const URL_KEY = 'serverUrl';
-const TOKEN_KEY = 'appToken';
+// One entry, so the address and the token are always saved together.
+const KEY = 'server';
 
 export async function loadSettings(): Promise<ServerSettings | null> {
-  const [serverUrl, token] = await Promise.all([
-    SecureStore.getItemAsync(URL_KEY, OPTIONS),
-    SecureStore.getItemAsync(TOKEN_KEY, OPTIONS),
-  ]);
-  return serverUrl && token ? { serverUrl, token } : null;
+  const saved = await SecureStore.getItemAsync(KEY, OPTIONS);
+  if (!saved) return null;
+  try {
+    const parsed = JSON.parse(saved) as Partial<ServerSettings>;
+    return typeof parsed.serverUrl === 'string' && typeof parsed.token === 'string'
+      ? { serverUrl: parsed.serverUrl, token: parsed.token } : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function saveSettings(settings: ServerSettings): Promise<void> {
-  await SecureStore.setItemAsync(URL_KEY, settings.serverUrl, OPTIONS);
-  await SecureStore.setItemAsync(TOKEN_KEY, settings.token, OPTIONS);
+  await SecureStore.setItemAsync(KEY, JSON.stringify(settings), OPTIONS);
 }

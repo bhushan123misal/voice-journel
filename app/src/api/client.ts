@@ -41,8 +41,10 @@ function auth(settings: ServerSettings): Record<string, string> {
 async function request<T>(settings: ServerSettings, path: string, init: RequestInit = {},
                           withToken = true): Promise<T> {
   const controller = new AbortController();
+  // The timeout covers the whole answer, body included, not only its headers.
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let response: Response;
+  let text: string;
   try {
     response = await fetch(`${base(settings)}${path}`, {
       ...init,
@@ -50,13 +52,13 @@ async function request<T>(settings: ServerSettings, path: string, init: RequestI
                  ...(init.headers as Record<string, string> | undefined) },
       signal: controller.signal,
     });
+    text = response.status === 204 ? '' : await response.text();
   } catch {
     throw new ApiError(null, 'No connection to the server.');
   } finally {
     clearTimeout(timer);
   }
   if (response.status === 204) return undefined as T;
-  const text = await response.text();
   let body: unknown = null;
   try {
     body = text ? JSON.parse(text) : null;
