@@ -46,6 +46,9 @@ export class MemoryFiles implements ClipFiles {
   listMeta() {
     return [...this.meta.keys()];
   }
+  async adopt(_uri: string | null, name: string) {
+    return this.files.has(name);
+  }
 }
 
 let counter = 0;

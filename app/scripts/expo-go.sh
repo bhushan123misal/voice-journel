@@ -14,7 +14,16 @@ cd "$(dirname "$0")/.."
 mkdir -p "$HOME/.expo"
 EXPO_HOME=(-v "$HOME/.expo":/root/.expo)
 case "${1:-}" in
-  login|logout|whoami)
+  login)
+    # Sign in with the browser, which also works for Google sign-in. The container has
+    # no browser, so a stand-in keeps the CLI from failing and it prints the link to
+    # open. The sign-in page then sends the browser back to a port inside the
+    # container, so the container shares the Mac's network (OrbStack allows this).
+    exec docker run --rm -it --network host "${EXPO_HOME[@]}" -v "$PWD":/app -w /app \
+      -e EXPO_NO_TELEMETRY=1 node:24-trixie-slim sh -c \
+      'printf "#!/bin/sh\nexit 0\n" > /usr/local/bin/xdg-open; chmod +x /usr/local/bin/xdg-open;
+       npx expo login --browser' ;;
+  logout|whoami)
     exec docker run --rm -it "${EXPO_HOME[@]}" -v "$PWD":/app -w /app -e EXPO_NO_TELEMETRY=1 \
       node:24-trixie-slim npx expo "$1" ;;
 esac

@@ -1,5 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef,
   useState } from 'react';
+import { File } from 'expo-file-system';
 import { AppState } from 'react-native';
 
 import { uploadClip } from './api/client';
@@ -24,8 +25,8 @@ type Diary = {
   bump: () => void;
   queue: UploadQueue | null;
   recordingStarted: (clip: NewClip) => Promise<void>;
-  recordingFinished: (id: string, durationMs: number) => Promise<void>;
-  recordingDiscarded: (id: string, file: string) => Promise<void>;
+  recordingFinished: (id: string, durationMs: number, uri: string | null) => Promise<void>;
+  recordingDiscarded: (id: string, file: string, uri: string | null) => Promise<void>;
 };
 
 const DiaryContext = createContext<Diary | null>(null);
@@ -114,16 +115,40 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     await refresh();
   }, [files, refresh]);
 
-  const recordingFinished = useCallback(async (id: string, durationMs: number) => {
+  const recordingFinished = useCallback(async (id: string, durationMs: number,
+                                             uri: string | null) => {
     recordingNow.current = null;
+    let kept = false;
+    let problem = '';
+    try {
+      kept = await files.adopt(uri, `${id}.m4a`);
+    } catch (error) {
+      problem = error instanceof Error ? ` ${error.message}` : '';
+    }
+    if (!kept) {
+      await storeRef.current?.update(id, {
+        state: 'missing', durationMs,
+        lastError: `The recording could not be saved.${problem} The recorder said: ${uri ?? 'no file'}`,
+      });
+      await refresh();
+      return;
+    }
     await storeRef.current?.update(id, { state: 'queued', durationMs, nextAttemptAt: Date.now() });
     await refresh();
     if (queue) void queue.run();
-  }, [queue, refresh]);
+  }, [files, queue, refresh]);
 
-  const recordingDiscarded = useCallback(async (id: string, file: string) => {
+  const recordingDiscarded = useCallback(async (id: string, file: string, uri: string | null) => {
     recordingNow.current = null;
     if (files.exists(file)) files.remove(file);
+    if (uri) {
+      try {
+        const left = new File(uri);
+        if (left.exists) left.delete();
+      } catch {
+        // nothing to clean up
+      }
+    }
     files.removeMeta(id);
     await storeRef.current?.remove(id);
     await refresh();

@@ -26,14 +26,14 @@ if [ -e "$TARGET" ] && [ -n "$(ls -A "$TARGET")" ]; then
 fi
 
 if [ -z "$DAY" ]; then
-  DAY="$(aws s3 ls "${ENDPOINT[@]}" "s3://$BUCKET/db/" | awk '$1 == "PRE" {print $2}' | tr -d / | sort | tail -n 1)"
+  DAY="$(aws s3 ls ${ENDPOINT[@]+"${ENDPOINT[@]}"} "s3://$BUCKET/db/" | awk '$1 == "PRE" {print $2}' | tr -d / | sort | tail -n 1)"
   [ -n "$DAY" ] || { echo "No database copies in s3://$BUCKET/db/" >&2; exit 1; }
 fi
 echo "Restoring the database copy of $DAY and all audio from s3://$BUCKET"
 
 mkdir -p "$TARGET/db" "$TARGET/audio"
-aws s3 cp "${ENDPOINT[@]}" "s3://$BUCKET/db/$DAY/notes.db" "$TARGET/db/notes.db" --only-show-errors
-aws s3 sync "${ENDPOINT[@]}" "s3://$BUCKET/audio" "$TARGET/audio" --only-show-errors
+aws s3 cp ${ENDPOINT[@]+"${ENDPOINT[@]}"} "s3://$BUCKET/db/$DAY/notes.db" "$TARGET/db/notes.db" --only-show-errors
+aws s3 sync ${ENDPOINT[@]+"${ENDPOINT[@]}"} "s3://$BUCKET/audio" "$TARGET/audio" --only-show-errors
 
 check="$(sqlite3 "$TARGET/db/notes.db" "PRAGMA integrity_check")"
 [ "$check" = ok ] || { echo "The database copy is damaged: $check" >&2; exit 1; }

@@ -57,6 +57,21 @@ export class DocumentClipFiles implements ClipFiles {
     }
   }
 
+  async adopt(uri: string | null, name: string): Promise<boolean> {
+    const destination = clipFile(name);
+    if (!uri) return destination.exists;
+    const source = new File(uri);
+    const same = (a: string, b: string) =>
+      decodeURI(a).replace(/^file:\/\//, '') === decodeURI(b).replace(/^file:\/\//, '');
+    if (same(source.uri, destination.uri)) return destination.exists;
+    if (!source.exists) return destination.exists;
+    const folder = clipsDirectory();
+    if (!folder.exists) folder.create({ intermediates: true });
+    if (destination.exists) destination.delete();
+    await source.move(destination);
+    return clipFile(name).exists;
+  }
+
   removeMeta(id: string): void {
     this.remove(`${id}.json`);
   }

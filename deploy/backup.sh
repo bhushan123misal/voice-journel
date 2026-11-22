@@ -72,11 +72,11 @@ notes="$(sqlite3 "$WORK/notes.db" "SELECT COUNT(*) FROM notes")"
 
 STEP="upload of the database"
 DAY="$(date -u +%Y-%m-%d)"
-aws s3 cp "${ENDPOINT[@]}" "$WORK/notes.db" "s3://$BUCKET/db/$DAY/notes.db" --only-show-errors
+aws s3 cp ${ENDPOINT[@]+"${ENDPOINT[@]}"} "$WORK/notes.db" "s3://$BUCKET/db/$DAY/notes.db" --only-show-errors
 
 STEP="upload of the audio"
 # No --delete: a note deleted on the server keeps its audio in the bucket.
-aws s3 sync "${ENDPOINT[@]}" "$DATA_DIR/audio" "s3://$BUCKET/audio" --exclude ".incoming/*" \
+aws s3 sync ${ENDPOINT[@]+"${ENDPOINT[@]}"} "$DATA_DIR/audio" "s3://$BUCKET/audio" --exclude ".incoming/*" \
   --only-show-errors
 
 STEP="done"
