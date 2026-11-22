@@ -20,7 +20,15 @@ export LAN_IP
 docker compose up -d --wait api worker mcp
 docker compose -f compose.yaml -f compose.lan.yaml up -d --force-recreate --wait caddy
 mkdir -p lan
-docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > lan/caddy-root.crt
+# Caddy makes its local authority shortly after it starts. Wait for it.
+for _ in $(seq 1 30); do
+  if docker compose exec -T caddy test -s /data/caddy/pki/authorities/local/root.crt; then
+    docker compose exec -T caddy cat /data/caddy/pki/authorities/local/root.crt > lan/caddy-root.crt
+    break
+  fi
+  sleep 1
+done
+[ -s lan/caddy-root.crt ] || { echo "Caddy has not made its certificate. Check: docker compose logs caddy"; exit 1; }
 for _ in $(seq 1 20); do
   curl -s -o /dev/null --cacert lan/caddy-root.crt "https://$LAN_IP/v1/healthz" && break
   sleep 1
