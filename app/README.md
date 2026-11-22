@@ -62,6 +62,8 @@ and the server running in Docker on the Mac. The phone must be on the same Wi-Fi
 5. In the app's Settings: the address and token from step 1, "Test connection", "Save".
    Then record.
 
+When the trial is over, remove the profile from the phone (Settings, General, VPN &
+Device Management), so the phone stops trusting this laptop's certificate authority.
 `deploy/lan.sh off` puts Caddy back to normal. Expo Go cannot record with the screen
 locked and does not open `voicediary://` links; the real build below can. If the phone
 cannot reach the Mac (some office networks block devices from seeing each other), join
