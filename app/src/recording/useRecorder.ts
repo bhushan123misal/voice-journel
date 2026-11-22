@@ -45,10 +45,10 @@ export type NewClip = { id: string; file: string; startedAt: string; timeZone: s
 export type RecorderCallbacks = {
   /** Called before recording starts: the queue row is written first (step 3.4). */
   started: (clip: NewClip) => Promise<void>;
-  /** A clip long enough to keep. */
-  finished: (id: string, durationMs: number, note: string | null) => Promise<void>;
+  /** A clip long enough to keep. `uri` is where the recorder says it wrote the file. */
+  finished: (id: string, durationMs: number, note: string | null, uri: string | null) => Promise<void>;
   /** Shorter than 500 ms, or recording failed to start. Remove its row and file. */
-  discarded: (id: string, file: string) => Promise<void>;
+  discarded: (id: string, file: string, uri: string | null) => Promise<void>;
 };
 
 /**
@@ -90,14 +90,16 @@ export function useRecorder(callbacks: RecorderCallbacks) {
     }
     await setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false })
       .catch(() => undefined);
+    // Where the file really is. Expo Go, for one, keeps its own documents folder.
+    const uri = recorder.uri ?? null;
     clipRef.current = null;
     lastDuration.current = 0;
     setPhase('idle');
     if (durationMs < MIN_CLIP_MS) {
-      await callbacksRef.current.discarded(clip.id, clip.file);
+      await callbacksRef.current.discarded(clip.id, clip.file, uri);
       return;
     }
-    await callbacksRef.current.finished(clip.id, Math.min(durationMs, MAX_CLIP_MS), note);
+    await callbacksRef.current.finished(clip.id, Math.min(durationMs, MAX_CLIP_MS), note, uri);
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
   }, [recorder]);
 
@@ -126,7 +128,7 @@ export function useRecorder(callbacks: RecorderCallbacks) {
       clipRef.current = null;
       setPhase('idle');
       setError(`Recording did not start: ${cause instanceof Error ? cause.message : cause}`);
-      await callbacksRef.current.discarded(clip.id, clip.file);
+      await callbacksRef.current.discarded(clip.id, clip.file, null);
       return;
     }
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);

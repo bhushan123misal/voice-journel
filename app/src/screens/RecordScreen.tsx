@@ -28,12 +28,12 @@ export function RecordScreen({ startToken }: { startToken: number }) {
       setMessage(null);
       await diary.recordingStarted(clip);
     },
-    finished: async (id, durationMs, note) => {
-      await diary.recordingFinished(id, durationMs);
+    finished: async (id, durationMs, note, uri) => {
+      await diary.recordingFinished(id, durationMs, uri);
       setMessage(note ?? `Saved ${formatDuration(durationMs)}.`);
     },
-    discarded: async (id, file) => {
-      await diary.recordingDiscarded(id, file);
+    discarded: async (id, file, uri) => {
+      await diary.recordingDiscarded(id, file, uri);
       setMessage('Too short to keep. Hold the button while you speak.');
     },
   });

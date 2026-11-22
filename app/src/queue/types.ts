@@ -52,6 +52,12 @@ export interface ClipFiles {
   removeMeta(id: string): void;
   /** Ids that have a .json file. */
   listMeta(): string[];
+  /**
+   * Moves a finished recording from where the recorder put it into the clips folder,
+   * under `name` (SPEC 2.2: "on stop, move the file to the documents directory").
+   * Returns false if there is no file at either place.
+   */
+  adopt(uri: string | null, name: string): Promise<boolean>;
 }
 
 export type UploadAnswer = { status: number; body: string };
