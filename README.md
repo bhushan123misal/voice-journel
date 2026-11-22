@@ -28,7 +28,7 @@ database, and the Claude side never sees audio.
 |---|---|---|
 | Design | Spec, architecture diagrams, implementation plan | Done |
 | 1 | Server core: database, API, transcription worker | In progress. Steps 1.1 to 1.5 are merged (PRs #1 and #2): the server runs in containers behind Caddy. Left: the speed test (1.6) and the first deploy (1.7), which need an AWS account and the deploy decisions |
-| 2 | Claude connection: MCP server, GitHub sign-in | Planned |
+| 2 | Claude connection: MCP server, GitHub sign-in | Built and checked on the laptop. Signing in from Claude needs the real server and a GitHub OAuth App |
 | 3 | Recording app, upload queue, backups | Planned |
 | 4 | Notes in the app: list, play, edit, delete | Planned |
 | 5 | Daily-use polish | Planned |
@@ -44,8 +44,8 @@ database, and the Claude side never sees audio.
 
 ```
 docs/       spec, architecture diagrams, plans
-server/     Python 3.12 server: shared core, App API, transcription worker
-            (see server/README.md)
+server/     Python 3.12 server: shared core, App API, transcription worker,
+            MCP server (see server/README.md)
 deploy/     Docker Compose, Caddy and one env example per container
             (see deploy/README.md)
 app/        Expo iPhone app (Phase 3)
