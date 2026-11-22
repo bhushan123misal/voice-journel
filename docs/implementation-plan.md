@@ -85,6 +85,8 @@ The spec leaves these to the build. Tell me if any should be different.
 
 **Goal:** a clip uploaded with `curl` becomes a searchable transcript.
 
+The detailed version of this phase is in [`phase-1-plan.md`](phase-1-plan.md).
+
 **1.1 Project skeleton**
 
 - A uv project in `server/` pinned to Python 3.12, with ruff and pytest.
@@ -105,7 +107,8 @@ The spec leaves these to the build. Tell me if any should be different.
 
 **1.3 API**
 
-- Every route except `/healthz` checks the bearer APP_TOKEN.
+- Every route except `/healthz` checks the bearer APP_TOKEN, before any of the body is
+  read. The automatic documentation pages are off.
 - `POST /notes` streams the upload to a temporary file while hashing it, then:
   - over 20 MB: 413. Bad fields: 422. Does not decode as audio: 400.
   - same id and same hash: 200. Same id and different hash: 409.
@@ -125,7 +128,8 @@ The spec leaves these to the build. Tell me if any should be different.
 - Loop: claim, transcribe (English, voice filter on, 8-bit, 2 threads), finish.
   When idle, look for work every 2 seconds.
 - An error calls fail. Starting up calls reset at start.
-- On a stop signal, hand the current note back without using up an attempt.
+- On a stop signal, finish the current segment and put the note back. The attempt
+  counts, as SPEC section 5 requires.
 - A side thread writes `worker.heartbeat` every 10 seconds.
 
 **1.5 Compose and Caddy**
