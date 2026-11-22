@@ -60,8 +60,9 @@ and the server running in Docker on the Mac. The phone must be on the same Wi-Fi
 3. Install Expo Go from the App Store. Make a free Expo account (expo.dev/signup) and
    sign in to it in Expo Go (the account icon, top right). On a real iPhone, Expo Go
    opens a project only when it and the Expo CLI use the same account.
-4. Once, on the Mac: `app/scripts/expo-go.sh login`, with the same account. The
-   sign-in is kept in `~/.expo`. (`app/scripts/expo-go.sh whoami` shows who is signed in.)
+4. Once, on the Mac: `app/scripts/expo-go.sh login`. Open the link it prints in the
+   browser and sign in with the same account (Google sign-in works). The sign-in is
+   kept in `~/.expo`. (`app/scripts/expo-go.sh whoami` shows who is signed in.)
 5. `app/scripts/expo-go.sh`, then scan the QR code with the iPhone's camera.
 6. In the app's Settings: the address and token from step 1, "Test connection", "Save".
    Then record.
