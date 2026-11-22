@@ -14,8 +14,10 @@ COPY diary/worker/fetch_model.py /tmp/fetch_model.py
 RUN /app/.venv/bin/python /tmp/fetch_model.py /models small.en base.en \
     && rm -rf /models/*/.cache
 COPY diary ./diary
+# uv would reuse its cached build of the project until pyproject.toml changes, and ship
+# old code. --reinstall-package rebuilds it from the source just copied.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra worker --no-editable
+    uv sync --locked --no-dev --extra worker --no-editable --reinstall-package diary
 
 FROM python:3.12-slim-trixie
 # Same uid as the API: both write to the data folder.

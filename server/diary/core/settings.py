@@ -33,6 +33,11 @@ class Settings:
     def heartbeat_path(self) -> Path:
         return self.data_dir / "worker.heartbeat"
 
+    @property
+    def backup_status_path(self) -> Path:
+        """Written by deploy/backup.sh: "ok <time>" or "failed <time> <step>"."""
+        return self.data_dir / "backup.status"
+
 
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     env = os.environ if env is None else env

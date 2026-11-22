@@ -205,8 +205,11 @@ def test_retry_only_failed_notes(client, db, clip):
 
 def test_healthz_reports_ages(client, settings, clip):
     empty = client.get("/v1/healthz").json()
-    assert empty == {"status": "ok", "database": True, "worker_heartbeat_age_s": None,
-                     "oldest_unfinished_age_s": None}
+    assert empty.keys() == {"status", "database", "worker_heartbeat_age_s",
+                            "oldest_unfinished_age_s", "backup_ok", "backup_age_h",
+                            "disk_used_pct"}  # nothing about notes themselves (rule 3)
+    assert empty["status"] == "ok" and empty["database"] is True
+    assert empty["worker_heartbeat_age_s"] is None and empty["oldest_unfinished_age_s"] is None
     upload(client, clip)
     settings.heartbeat_path.write_text("now")
     busy = client.get("/v1/healthz").json()
@@ -353,3 +356,19 @@ def test_reupload_right_after_delete_keeps_its_audio(client, db, settings, clip,
     assert client.delete(f"/v1/notes/{note_id}", headers=AUTH).status_code == 204
     assert notes.get(db, note_id)["status"] == "pending"
     assert (settings.data_dir / audio_path).read_bytes() == clip
+
+
+def test_healthz_reports_the_last_backup_and_the_disk(client, settings):
+    first = client.get("/v1/healthz").json()
+    assert first["backup_ok"] is None and first["backup_age_h"] is None
+    assert 0 <= first["disk_used_pct"] <= 100
+
+    settings.backup_status_path.write_text("ok 2000-01-01T03:30:00Z\n")
+    old = client.get("/v1/healthz").json()
+    assert old["backup_ok"] is True and old["backup_age_h"] > 24
+
+    settings.backup_status_path.write_text("failed 2000-01-01T03:30:00Z upload of the audio\n")
+    assert client.get("/v1/healthz").json()["backup_ok"] is False
+
+    settings.backup_status_path.write_text("garbage")
+    assert client.get("/v1/healthz").json()["backup_ok"] is None

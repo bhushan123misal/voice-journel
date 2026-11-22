@@ -50,7 +50,14 @@ for n, text in enumerate(["I'm at the gym.", "Bench 45 kg for 3 reps.", "Called 
 EOF
 )
 
-DATA_DIR="$WORK/data" "$DEPLOY/backup.sh" > "$WORK/backup.log"
+# The settings come from a backup.env file, as on the server, with a B2-style endpoint.
+cat > "$WORK/backup.env" <<ENV
+BACKUP_BUCKET=$BACKUP_BUCKET
+BACKUP_ENDPOINT_URL=https://s3.eu-central-003.backblazeb2.com
+ENV
+unset BACKUP_BUCKET
+BACKUP_ENV="$WORK/backup.env" DATA_DIR="$WORK/data" "$DEPLOY/backup.sh" > "$WORK/backup.log"
+export BACKUP_BUCKET=diary-test BACKUP_ENDPOINT_URL=https://s3.eu-central-003.backblazeb2.com
 grep -q '^ok ' "$WORK/data/backup.status" || fail "backup.status says: $(cat "$WORK/data/backup.status")"
 ok "backup ran: $(tail -n 1 "$WORK/backup.log")"
 [ -f "$FAKE_S3/$BACKUP_BUCKET/db/$(date -u +%Y-%m-%d)/notes.db" ] || fail "no database copy"
@@ -78,7 +85,9 @@ grep -q 'does not match its SHA-256' "$WORK/bad.log" || fail "unexpected: $(cat 
 ok "restore notices a damaged audio file"
 
 chmod 000 "$WORK/data/db"
-if DATA_DIR="$WORK/data" "$DEPLOY/backup.sh" > /dev/null 2>&1; then fail "a failed backup reported success"; fi
+if BACKUP_ENV="$WORK/backup.env" DATA_DIR="$WORK/data" "$DEPLOY/backup.sh" > /dev/null 2>&1; then
+  fail "a failed backup reported success"
+fi
 chmod 755 "$WORK/data/db"
 grep -q '^failed .* copying the database' "$WORK/data/backup.status" ||
   fail "backup.status says: $(cat "$WORK/data/backup.status")"

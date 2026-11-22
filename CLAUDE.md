@@ -53,6 +53,8 @@ uv run ruff check .
   mounts only `/data/db` read-only, and each container reads only its own env file.
 - `./check.sh` checks a running stack: end to end through Caddy, no network for the
   worker, and a read-only MCP server that asks for a sign-in.
+- `deploy/backup.env` on the server holds the B2 backup key. Like every real env file
+  it is gitignored; only `*.env.example` files are committed (rule 8).
 
 ## Working in `app/`
 

@@ -1,27 +1,38 @@
 #!/bin/bash
 # Nightly backup (SPEC section 4.5): a sqlite3 .backup copy of notes.db and the audio
-# folder go to the S3 bucket. It signs in with the server's EC2 instance role, so no
-# AWS keys are stored anywhere.
+# folder go to the backup bucket (Backblaze B2, through its S3-compatible API). It signs
+# in with a B2 application key that can list and add files but not delete them. The key
+# is in deploy/backup.env, readable only by the owner of the data folder.
 #
-#   BACKUP_BUCKET=<bucket> deploy/backup.sh
+#   deploy/backup.sh                     reads deploy/backup.env (see backup.env.example)
 #
 # Cron runs it from the crontab of the user who owns the data folder (uid 1000), so
 # that SQLite never leaves files that the containers cannot write. deploy/README.md
 # has the line to add.
 #
-# Nothing in the bucket is ever deleted or overwritten for good: the bucket keeps
-# versions, and the role cannot delete. Whether audio is kept forever is still open
+# Nothing in the bucket is ever deleted or overwritten for good: the bucket keeps every
+# version, and the key cannot delete. Whether audio is kept forever is still open
 # (SPEC section 9), so nothing expires.
 #
 # The result of the last run is written to <data folder>/backup.status, for example
 # "ok 2026-11-22T03:30:05Z" or "failed 2026-11-22T03:30:05Z upload of the database".
 set -euo pipefail
-# Cron starts with a bare PATH, and the AWS CLI installs into /usr/local/bin. Appended,
-# so a PATH set by the caller still wins.
-export PATH="$PATH:/usr/local/bin:/usr/bin:/bin"
+# Cron starts with a bare PATH, and the AWS CLI installs into /usr/local/bin or, as a
+# snap, /snap/bin. Appended, so a PATH set by the caller still wins.
+export PATH="$PATH:/usr/local/bin:/snap/bin:/usr/bin:/bin"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+ENV_FILE="${BACKUP_ENV:-$HERE/backup.env}"
+if [ -f "$ENV_FILE" ]; then
+  set -a
+  # shellcheck source=/dev/null
+  . "$ENV_FILE"
+  set +a
+fi
 DATA_DIR="$(cd "${DATA_DIR:-$HERE/data}" && pwd)"
-BUCKET="${BACKUP_BUCKET:?set BACKUP_BUCKET to the bucket name}"
+BUCKET="${BACKUP_BUCKET:?set BACKUP_BUCKET in backup.env}"
+# B2 (or any S3-compatible store) needs its endpoint. Empty means AWS S3 itself.
+ENDPOINT=()
+[ -n "${BACKUP_ENDPOINT_URL:-}" ] && ENDPOINT=(--endpoint-url "$BACKUP_ENDPOINT_URL")
 STATUS="$DATA_DIR/backup.status"
 STEP="start"
 
@@ -61,11 +72,12 @@ notes="$(sqlite3 "$WORK/notes.db" "SELECT COUNT(*) FROM notes")"
 
 STEP="upload of the database"
 DAY="$(date -u +%Y-%m-%d)"
-aws s3 cp "$WORK/notes.db" "s3://$BUCKET/db/$DAY/notes.db" --only-show-errors
+aws s3 cp "${ENDPOINT[@]}" "$WORK/notes.db" "s3://$BUCKET/db/$DAY/notes.db" --only-show-errors
 
 STEP="upload of the audio"
 # No --delete: a note deleted on the server keeps its audio in the bucket.
-aws s3 sync "$DATA_DIR/audio" "s3://$BUCKET/audio" --exclude ".incoming/*" --only-show-errors
+aws s3 sync "${ENDPOINT[@]}" "$DATA_DIR/audio" "s3://$BUCKET/audio" --exclude ".incoming/*" \
+  --only-show-errors
 
 STEP="done"
 echo "$(now) backed up $notes notes to s3://$BUCKET (db/$DAY/notes.db and audio/)"

@@ -19,6 +19,9 @@ tells me what I did today and what I still have to do.
 4. **Ask:** Claude connects through a read-only MCP connector, signed in with GitHub, and
    answers from the text of the notes.
 
+It runs on one small Hetzner server (about €6.50 a month), with a free DuckDNS name,
+free Backblaze B2 backups and free GitHub alert emails. `deploy/README.md` has the setup.
+
 The app side writes and the Claude side only reads. They share nothing but the notes
 database, and the Claude side never sees audio.
 
@@ -29,7 +32,7 @@ database, and the Claude side never sees audio.
 | Design | Spec, architecture diagrams, implementation plan | Done |
 | 1 | Server core: database, API, transcription worker | In progress. Steps 1.1 to 1.5 are merged (PRs #1 and #2): the server runs in containers behind Caddy. Left: the speed test (1.6) and the first deploy (1.7), which need an AWS account and the deploy decisions |
 | 2 | Claude connection: MCP server, GitHub sign-in | Built and checked on the laptop. Signing in from Claude needs the real server and a GitHub OAuth App |
-| 3 | Recording app, upload queue, backups | Built and tested without a phone. Needs a development build on the iPhone, the S3 bucket and a field test |
+| 3 | Recording app, upload queue, backups | Built and tested without a phone. Needs a build on the iPhone, the B2 bucket and a field test |
 | 4 | Notes in the app: list, play, edit, delete | Built with Phase 3. The check against Claude needs the phone |
 | 5 | Daily-use polish | Retry, rate limits and the monitoring checks are built. The email sender (SPEC 10.1) and the vocabulary file (5.3) wait on decisions |
 

@@ -21,9 +21,11 @@ and claude.ai is open question 10.10 in the spec.
   copy each to the same name without `.example` and fill it in. The real env files
   are gitignored.
 - `check.sh`: checks a running stack (see below).
-- `backup.sh`, `restore.sh`, `backup-role-policy.json`: the nightly backup to S3 and
-  the restore drill (see "Backups").
-- `monitor.sh`: the checks behind the monitoring alerts (see "Monitoring").
+- `server-setup.sh`: the one-time setup of a fresh Ubuntu 24.04 server.
+- `backup.sh`, `restore.sh`, `backup.env.example`: the nightly backup to Backblaze B2
+  and the restore drill (see "Backups").
+- `monitor.sh`: the checks behind the alert emails, run by
+  `.github/workflows/monitor.yml` (see "Monitoring").
 
 ## Run it on the laptop
 
@@ -72,84 +74,144 @@ docker compose restart caddy    # after changing the Caddyfile
 docker compose down             # stop; the notes, audio, certificates and sign-ins stay
 ```
 
-## Connect Claude (on the real server)
+## Set up the server
 
-This needs the server from step 1.7, with DNS for `mcp.<domain>`.
+The lowest-cost setup chosen on 2026-11-23 (SPEC section 9): a Hetzner CAX11 for about
+€6.50 a month, a free DuckDNS name, free B2 backups and free GitHub alert emails. Below,
+`<name>` is my DuckDNS name and `<ip>` the server's IPv4 address.
 
-1. On GitHub, create an OAuth App (Settings, Developer settings, OAuth Apps). Set the
-   homepage to `https://mcp.<domain>` and the callback URL to exactly
-   `https://mcp.<domain>/auth/callback`.
-2. In `mcp.env` on the server, set `MCP_BASE_URL=https://mcp.<domain>`, the app's
+1. **DuckDNS:** sign in at duckdns.org (with GitHub) and add a name. Every name under
+   it, such as `api.<name>.duckdns.org`, points at the same address.
+2. **Hetzner Cloud:** in a new project, add my SSH public key (`~/.ssh/id_ed25519.pub`;
+   make one with `ssh-keygen -t ed25519` if there is none). Create a firewall named
+   `diary` with inbound TCP 22, 80 and 443 only. Then create a server: type CAX11,
+   image Ubuntu 24.04, IPv4 on, my SSH key, the `diary` firewall.
+3. **DNS:** on duckdns.org, set the name's IP to `<ip>`. Check from the laptop:
+   `dig +short api.<name>.duckdns.org` must print `<ip>`.
+4. **Base setup**, from the repository on the laptop:
+
+   ```sh
+   scp deploy/server-setup.sh root@<ip>: && ssh root@<ip> bash server-setup.sh
+   ```
+
+   It installs Docker, sqlite3 and the AWS CLI, turns on security updates, and gives my
+   key to the user with uid 1000 (`ubuntu`). Then it turns off root and password
+   logins: from now on it is `ssh ubuntu@<ip>`, with `sudo` for admin work.
+5. **The code:** the repository is private, so the server gets a read-only deploy key.
+   On the server: `ssh-keygen -t ed25519 -N "" -f ~/.ssh/github`, then add
+   `~/.ssh/github.pub` on GitHub under the repository's Settings, Deploy keys. Then:
+
+   ```sh
+   GIT_SSH_COMMAND="ssh -i ~/.ssh/github" git clone git@github.com:bhushan123misal/voice-journel.git
+   cd voice-journel && git config core.sshCommand "ssh -i ~/.ssh/github"
+   ```
+
+6. **Env files**, in `voice-journel/deploy`, as for the laptop above, but with
+   `DOMAIN=<name>.duckdns.org` in `caddy.env` and the real GitHub app in `mcp.env`
+   ("Connect Claude" below). `mkdir -p data`, then:
+
+   ```sh
+   docker compose up -d --build --wait   # the first build takes a few minutes
+   ./check.sh                            # end to end over real HTTPS
+   ```
+
+7. **Speed test (step 1.6):** send my test recordings from the laptop with
+   `BASE_URL=https://api.<name>.duckdns.org/v1 APP_TOKEN=<token> server/scripts/try.sh <clip>`
+   and note how long each takes; `docker stats` on the server shows the memory. If
+   small.en is too slow, set `WHISPER_MODEL=base.en` in `worker.env` and
+   `docker compose up -d`.
+8. **The app:** in its Settings, the address `https://api.<name>.duckdns.org` and the
+   `APP_TOKEN` from `api.env`.
+
+To update the server later: `git pull && docker compose up -d --build --wait`.
+
+## Connect Claude
+
+1. On GitHub, create an OAuth App (Settings, Developer settings, OAuth Apps). Homepage
+   `https://mcp.<name>.duckdns.org`, callback URL exactly
+   `https://mcp.<name>.duckdns.org/auth/callback`.
+2. In `mcp.env` on the server: `MCP_BASE_URL=https://mcp.<name>.duckdns.org`, the app's
    client ID and secret, my numeric GitHub user ID
    (`curl -s https://api.github.com/users/<login>` shows it as `"id"`), and two
    different random keys. Keep the keys: a new signing key makes Claude sign in again.
-3. `docker compose up -d --build --wait`, then `./check.sh`.
-4. In Claude, add a custom connector with the URL `https://mcp.<domain>/mcp`. Sign in:
-   FastMCP's consent page comes first, then GitHub.
-5. For Claude Code: `claude mcp add --transport http diary https://mcp.<domain>/mcp`,
+3. `docker compose up -d --wait`, then `./check.sh`.
+4. In Claude, add a custom connector with the URL `https://mcp.<name>.duckdns.org/mcp`
+   and sign in: FastMCP's consent page comes first, then GitHub. The free Claude plan
+   allows one custom connector, which is enough.
+5. For Claude Code: `claude mcp add --transport http diary https://mcp.<name>.duckdns.org/mcp`,
    then `/mcp` to sign in.
 
 Only the GitHub account with `ALLOWED_GITHUB_USER_ID` gets answers. Any other account
 can finish the sign-in, but every request it sends is refused.
 
-## Backups (on the real server)
+## Backups
 
 Nightly, `backup.sh` makes a sqlite3 `.backup` copy of `notes.db`, checks it, and
-uploads it to `s3://<bucket>/db/<date>/notes.db`. Then it syncs the audio folder to
-`s3://<bucket>/audio/`. It writes the result to `<data folder>/backup.status`.
+uploads it to `db/<date>/notes.db` in the B2 bucket. Then it syncs the audio folder to
+`audio/`. It writes the result to `<data folder>/backup.status`, which `/healthz`
+reports, so a failed backup reaches me by email (see "Monitoring").
 
-1. Create the S3 bucket: block all public access, turn on versioning and default
-   encryption, and add no lifecycle rule. Until SPEC section 9 decides about keeping
-   audio, nothing expires.
-2. Give the server's EC2 instance role the policy in `backup-role-policy.json`, with
-   `BUCKET_NAME` replaced. It can list the bucket and add objects, and is denied every
-   delete. No AWS keys are stored on the server.
-3. On the server, install the AWS CLI and `sqlite3`.
-4. As the user who owns the data folder (uid 1000, `ubuntu` on Ubuntu), run
-   `crontab -e` and add:
+1. In Backblaze B2, create a private bucket with encryption on and the lifecycle
+   setting "keep all versions". Add no rule that deletes anything: whether audio is
+   kept forever is still open (SPEC section 9).
+2. Make a key for that bucket that can list and add files but not delete them. From
+   the laptop, with the B2 command line tool:
 
-   ```
-   30 3 * * * BACKUP_BUCKET=<bucket> $HOME/voice-journel/deploy/backup.sh >> $HOME/backup.log 2>&1
+   ```sh
+   uvx b2 account authorize                      # with the account's master key
+   uvx b2 key create --bucket <bucket> diary-backup listBuckets,listFiles,writeFiles
    ```
 
-   The script refuses to run as anyone else, so SQLite never leaves files the
-   containers cannot write.
-5. Restore drill, once: with credentials that can read the bucket, run
-   `BACKUP_BUCKET=<bucket> deploy/restore.sh /tmp/restored`. It rebuilds a data folder
-   from the bucket alone and checks that every note's audio file is there with the
-   right SHA-256. To switch to it, stop the stack, set `DATA_DIR` in `deploy/.env` and
-   start the stack.
+3. On the server, in `voice-journel/deploy`: `cp backup.env.example backup.env`,
+   `chmod 600 backup.env`, and fill in the bucket, its S3 endpoint (on the bucket's page
+   in B2) and the new key. Run `./backup.sh` once and check `cat data/backup.status`.
+4. `crontab -e` as `ubuntu`, and add:
 
-`deploy/tests/backup-test.sh` runs both scripts against a fake S3 folder, so they can be
-checked without AWS. The test workflow runs it on every pull request.
+   ```
+   30 3 * * * $HOME/voice-journel/deploy/backup.sh >> $HOME/backup.log 2>&1
+   ```
 
-A note deleted on the server keeps its audio and old database copies in the bucket.
-That follows from never deleting, and it is part of the open question about keeping
-audio.
+   The script refuses to run as anyone but the owner of the data folder, so SQLite
+   never leaves files the containers cannot write.
+5. Restore drill, once, on the laptop, with a second key that can read
+   (`uvx b2 key create --bucket <bucket> diary-restore listBuckets,listFiles,readFiles`):
+
+   ```sh
+   BACKUP_BUCKET=<bucket> BACKUP_ENDPOINT_URL=https://s3.<region>.backblazeb2.com \
+     AWS_ACCESS_KEY_ID=<key id> AWS_SECRET_ACCESS_KEY=<key> \
+     deploy/restore.sh /tmp/restored
+   ```
+
+   It rebuilds a data folder from the bucket alone and checks every note's audio file
+   against its SHA-256. To switch a server to it: stop the stack, point `DATA_DIR` in
+   `deploy/.env` at it, start the stack.
+
+`deploy/tests/backup-test.sh` runs both scripts against a fake S3 folder; the test
+workflow runs it on every pull request. A note deleted on the server keeps its audio
+and old database copies in the bucket, which is part of the open question about
+keeping audio.
 
 ## Monitoring
 
-`monitor.sh` has the checks behind the alerts of step 5.2. It prints one line per
-problem and exits 1 if there is any:
+`.github/workflows/monitor.yml` runs `monitor.sh` from GitHub every two hours. It reads
+the public `/healthz` and fails, so GitHub emails me, when the server does not answer,
+the database does not open, the worker's heartbeat is over 2 minutes old, a note has
+waited over an hour, the last backup failed or is over 26 hours old, or the disk is
+90% full.
 
-- from anywhere: `/healthz` answers, the database opens, the worker's heartbeat is
-  under 2 minutes old, and no note has waited over an hour to be transcribed;
-- on the server, with the data folder: last night's backup succeeded and is under
-  26 hours old, and the disk is under 90% full.
+1. On GitHub, in the repository's Settings, Secrets and variables, Actions, Variables:
+   add `MONITOR_URL` = `https://api.<name>.duckdns.org/v1`. Until it exists, the job
+   does nothing.
+2. Run it once by hand: Actions, Monitor, Run workflow.
+3. In my GitHub notification settings, under Actions, keep email on for failed runs.
 
-```sh
-BASE_URL=https://api.<domain>/v1 deploy/monitor.sh
-```
-
-What runs it and sends the email is still open (SPEC 10.1). Whatever is chosen only
-has to run this every few minutes and mail its output when it exits 1. The "from
-outside" check needs a machine other than the server.
+Every two hours uses about 360 of the 2,000 free Actions minutes a month of a private
+repository. To check by hand: `BASE_URL=https://api.<name>.duckdns.org/v1 deploy/monitor.sh`.
 
 ## Notes
 
 - Upgrading a server that ran before Phase 2: create `mcp.env` first. Compose refuses
   to start any container while one of the env files is missing.
-
 - The data folder is `deploy/data` unless `DATA_DIR` in `deploy/.env` says otherwise.
   It must exist before the stack starts, and the containers write to it as uid 1000.
 - The MCP server can read the database only while the API runs, because the API
@@ -157,5 +219,4 @@ outside" check needs a machine other than the server.
   answer "try again in a minute".
 - Logs rotate at 10 MB, five files per container.
 - On a stop, the worker has 60 seconds to finish the segment it is on.
-- The server itself (fixed IP, firewall, DNS, `DOMAIN`) is step 1.7 and still
-  needs three decisions: AWS or a VPS, the domain, and how I log in.
+- Hetzner does not encrypt the server's disk at rest. The backups in B2 are encrypted.

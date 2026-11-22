@@ -9,8 +9,10 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --extra api --no-install-project
 COPY diary ./diary
+# uv would reuse its cached build of the project until pyproject.toml changes, and ship
+# old code. --reinstall-package rebuilds it from the source just copied.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --extra api --no-editable
+    uv sync --locked --no-dev --extra api --no-editable --reinstall-package diary
 
 FROM python:3.12-slim-trixie
 # uid 1000 owns the data folder on the server, so the API can write to it.

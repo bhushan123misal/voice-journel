@@ -29,6 +29,9 @@ def main(args: list[str]) -> int:
         print(f"fake-aws: unsupported: {args}", file=sys.stderr)
         return 2
     command, rest = args[1], [a for a in args[2:] if a != "--only-show-errors"]
+    if "--endpoint-url" in rest:  # an S3-compatible store such as B2; nothing to do here
+        at = rest.index("--endpoint-url")
+        del rest[at:at + 2]
     excludes = [rest[i + 1] for i, a in enumerate(rest) if a == "--exclude"]
     rest = [a for i, a in enumerate(rest) if a != "--exclude" and
             (i == 0 or rest[i - 1] != "--exclude")]
