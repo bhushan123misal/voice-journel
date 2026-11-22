@@ -26,7 +26,7 @@ Needs Docker (OrbStack on the Mac).
 cd deploy
 cp caddy.env.example caddy.env     # DOMAIN=localhost
 cp worker.env.example worker.env
-sed "s/^APP_TOKEN=.*/APP_TOKEN=$(openssl rand -hex 32)/" api.env.example > api.env
+(umask 077 && sed "s/^APP_TOKEN=.*/APP_TOKEN=$(openssl rand -hex 32)/" api.env.example > api.env)
 mkdir -p data                      # the notes and the audio
 
 docker compose up -d --build --wait   # the first build downloads both models, about 600 MB

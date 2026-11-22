@@ -15,7 +15,7 @@ PORT="${PORT:-8000}"
 
 mkdir -p "$DIARY_DATA_DIR"
 TOKEN_FILE="$DIARY_DATA_DIR/dev-token"
-[ -s "$TOKEN_FILE" ] || openssl rand -hex 32 > "$TOKEN_FILE"
+[ -s "$TOKEN_FILE" ] || (umask 077 && openssl rand -hex 32 > "$TOKEN_FILE")  # only I can read it
 export APP_TOKEN="$(cat "$TOKEN_FILE")"
 
 uv sync --all-extras -q
