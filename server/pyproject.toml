@@ -14,6 +14,8 @@ api = [
 ]
 # faster-whisper 1.2 calls av.open() with an argument that av 19 removed.
 worker = ["faster-whisper>=1.1", "av>=12,<19"]
+# 4.2.4 fixes a security bug in the sign-in code.
+mcp = ["fastmcp>=4.2.4,<5"]
 
 [dependency-groups]
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.6"]

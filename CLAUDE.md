@@ -49,7 +49,7 @@ uv run ruff check .
 ## Working in `deploy/`
 
 - `compose.yaml` must keep SPEC section 2.3: only Caddy has public ports, the API is
-  only on the app-side network, the worker has `network_mode: none`, and each
-  container reads only its own env file.
-- `./check.sh` checks a running stack: end to end through Caddy, and no network for
-  the worker.
+  only on the app-side network, the worker has `network_mode: none`, the MCP server
+  mounts only `/data/db` read-only, and each container reads only its own env file.
+- `./check.sh` checks a running stack: end to end through Caddy, no network for the
+  worker, and a read-only MCP server that asks for a sign-in.

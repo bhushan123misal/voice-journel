@@ -1,5 +1,4 @@
-# The server (SPEC section 2.3). Phase 1 runs Caddy, the App API and the worker.
-# The MCP server joins in Phase 2, on the Claude-side network.
+# The server (SPEC section 2.3): Caddy, the App API, the worker and the MCP server.
 #
 #   cd deploy && docker compose up -d --build --wait
 #
@@ -35,6 +34,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks: [app_side, claude_side]
+    # Not on mcp: a broken Claude side must not stop uploads. Caddy answers 502 for
+    # mcp.<domain> until the MCP server is up.
     depends_on: [api]
     read_only: true
     tmpfs: [/tmp]
@@ -92,15 +93,50 @@ services:
     security_opt: ["no-new-privileges:true"]
     logging: *logging
 
+  mcp:
+    build:
+      context: ../server
+      dockerfile: mcp.Dockerfile
+    restart: unless-stopped
+    env_file: mcp.env
+    volumes:
+      # Only the database folder, read-only: no audio, and no way to change data
+      # (CLAUDE.md rule 2).
+      - type: bind
+        source: ${DATA_DIR:-./data}/db
+        target: /data/db
+        read_only: true
+        bind:
+          create_host_path: false
+      # Its sign-in state. No other container mounts it.
+      - mcp_state:/state
+    networks: [claude_side]
+    # The API creates the database and keeps its -wal and -shm files in place,
+    # which a read-only reader needs.
+    depends_on: [api]
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import os, urllib.parse, urllib.request; host = urllib.parse.urlparse(os.environ['MCP_BASE_URL']).hostname; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8001/.well-known/oauth-protected-resource/mcp', headers={'Host': host}), timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      start_interval: 2s
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: *logging
+
 networks:
   # Caddy and the API. No way out to the internet (implementation plan, choice 2).
   app_side:
     internal: true
-  # Caddy, and the MCP server from Phase 2, which needs GitHub and claude.ai.
-  # Caddy's public ports and its certificate requests also use this network.
-  # It has full internet: limiting it to those two is still open (SPEC 10.10).
+  # Caddy and the MCP server, which needs GitHub and claude.ai. Caddy's public ports
+  # and its certificate requests also use this network. It has full internet:
+  # limiting the MCP server to those two is still open (SPEC 10.10).
   claude_side: {}
 
 volumes:
   caddy_data:
   caddy_config:
+  mcp_state:

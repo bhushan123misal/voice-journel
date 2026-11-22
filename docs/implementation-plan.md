@@ -241,6 +241,20 @@ This is the riskiest part of the project, so it comes before any real tool.
   then sign in with `/mcp`. If SPEC 10.3 settles on the fixed token instead, add
   `--header "Authorization: Bearer <token>"`.
 
+**Built on 2026-11-22, checked on the laptop**
+
+- `server/diary/mcp/`: the three tools, the one-account check on every request, the
+  encrypted sign-in store on the `/state` volume, and strict Host checking.
+- The MCP container mounts only `/data/db`, read-only. `deploy/check.sh` checks that
+  it cannot write there, sees no audio and cannot reach the API.
+- Step 2.4 held up: the MCP server reads a WAL database on a read-only mount while
+  the API runs. With the API and the worker both stopped it cannot open the file, and
+  the tools answer "try again in a minute"; after they start, reads work again.
+- The GitHub scope asked for is `read:user`, enough to read the account ID. The sign-in
+  may only return to Claude's callback or to localhost (Claude Code).
+- Not done yet, because it needs the real server and a GitHub OAuth App: the sign-in
+  from Claude (step 2.1) and connecting each Claude app (step 2.6).
+
 **Done when**
 
 - [ ] In Claude on the web and on the phone, "What did I do today?" returns the

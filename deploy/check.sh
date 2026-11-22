@@ -1,6 +1,7 @@
 #!/bin/bash
-# Check a running stack: the end-to-end test through Caddy over HTTPS, then that the
-# worker has no network and the API cannot reach the internet.
+# Check a running stack: the end-to-end test through Caddy over HTTPS, that the worker
+# has no network and the API cannot reach the internet, and that the MCP server asks
+# for a sign-in, reads the database read-only and sees no audio.
 #
 #   cd deploy && docker compose up -d --build --wait && ./check.sh
 #
@@ -49,5 +50,42 @@ docker compose exec -T worker python -c "$PROBE"
 echo "ok: the worker reaches nothing"
 docker compose exec -T api python -c "$PROBE"
 echo "ok: the API reaches nothing outside its network"
+
+printf '\n== MCP server\n'
+MCP_URL="https://mcp.$DOMAIN"
+status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+[ "$(status -X POST "$MCP_URL/mcp" -H 'Content-Type: application/json' \
+      -H 'Accept: application/json, text/event-stream' -d '{}')" = 401 ] ||
+  { echo "FAIL: /mcp without a token is not 401"; exit 1; }
+echo "ok: /mcp without a token -> 401"
+[ "$(status "$MCP_URL/.well-known/oauth-protected-resource/mcp")" = 200 ] ||
+  { echo "FAIL: no sign-in metadata"; exit 1; }
+echo "ok: sign-in metadata -> 200"
+docker compose exec -T mcp python - <<'EOF'
+import sqlite3, sys
+from pathlib import Path
+from diary.core.db import connect_readonly
+try:
+    Path("/data/db/probe").write_text("x")
+    sys.exit("FAIL: the MCP server can write to /data/db")
+except OSError:
+    print("ok: /data/db is read-only")
+if Path("/data/audio").exists():
+    sys.exit("FAIL: the MCP server can see /data/audio")
+print("ok: no audio folder")
+conn = connect_readonly(Path("/data/db/notes.db"))
+try:
+    conn.execute("DELETE FROM notes")
+    sys.exit("FAIL: the MCP connection can write")
+except sqlite3.OperationalError:
+    pass
+count = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
+print(f"ok: the database reads ({count} notes)")
+EOF
+if docker compose exec -T mcp python -c \
+    "import socket; socket.create_connection(('api', 8000), timeout=3)" 2>/dev/null; then
+  echo "FAIL: the MCP server can reach the API"; exit 1
+fi
+echo "ok: the MCP server cannot reach the API"
 
 printf '\nAll container checks passed.\n'

@@ -15,3 +15,12 @@ api.{$DOMAIN} {
 	}
 	reverse_proxy api:8000
 }
+
+# The whole host, not only /mcp: the sign-in pages and the metadata documents live
+# at other paths (implementation plan, step 2.1).
+mcp.{$DOMAIN} {
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy mcp:8001
+}
