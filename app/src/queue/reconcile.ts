@@ -46,7 +46,7 @@ export function reconcile(
   }
 
   for (const file of files) {
-    if (known.has(file.name)) continue;
+    if (known.has(file.name) || file.name === `${recordingNow}.m4a`) continue;
     const id = file.name.replace(/\.m4a$/, '');
     if (!UUID.test(id) || !file.name.endsWith('.m4a')) continue;
     const durationMs = estimatedMs(file.size);
@@ -54,7 +54,11 @@ export function reconcile(
       fixes.push({ kind: 'drop', id, file: file.name });
       continue;
     }
-    // The row is lost, so the start is estimated from when the file was last written.
+    // The row is written when recording starts, so a file loses its row only when the
+    // app stops between the server's confirmation and the file's deletion. The server
+    // then has the note, with its real time and zone, and answers 200 whatever is
+    // sent here. So the start and the zone below are estimates that never matter for
+    // a clip the server already has.
     fixes.push({
       kind: 'add',
       clip: {

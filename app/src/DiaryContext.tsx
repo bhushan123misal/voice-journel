@@ -102,10 +102,13 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
   }, [queue]);
 
   const recordingStarted = useCallback(async (clip: NewClip) => {
+    const store = storeRef.current;
+    // Throwing makes the recorder give up before it records anything.
+    if (!store) throw new Error('The queue is not open yet.');
     recordingNow.current = clip.id;
     // The row is written before anything else happens to the clip (step 3.4).
-    await storeRef.current?.insert({ ...clip, durationMs: 0, state: 'recording', attempts: 0,
-                                     nextAttemptAt: 0, lastError: null });
+    await store.insert({ ...clip, durationMs: 0, state: 'recording', attempts: 0,
+                         nextAttemptAt: 0, lastError: null });
     await refresh();
   }, [refresh]);
 

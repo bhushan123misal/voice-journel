@@ -45,7 +45,8 @@ fi
 
 STEP="copying the database"
 WORK="$(mktemp -d)"
-sqlite3 "$DATA_DIR/db/notes.db" ".backup '$WORK/notes.db'"
+# Waits up to 30 s if the API or the worker is writing at that moment.
+sqlite3 -cmd ".timeout 30000" "$DATA_DIR/db/notes.db" ".backup '$WORK/notes.db'"
 check="$(sqlite3 "$WORK/notes.db" "PRAGMA integrity_check")"
 [ "$check" = ok ] || { echo "the copy is damaged: $check" >&2; exit 1; }
 notes="$(sqlite3 "$WORK/notes.db" "SELECT COUNT(*) FROM notes")"

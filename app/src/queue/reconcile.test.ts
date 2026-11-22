@@ -41,9 +41,12 @@ it('a recording cut off by the app stopping is queued, or dropped when too short
   ]);
 });
 
-it('the clip being recorded right now is not touched', () => {
+it('the clip being recorded right now is not touched, row or file', () => {
   const live = makeClip({ state: 'recording' });
   expect(reconcile([live], [], 'UTC', NOW, live.id)).toEqual([]);
+  // Even when its file is seen without the row.
+  expect(reconcile([], [{ name: `${ID}.m4a`, size: 40_000, modifiedAt: NOW }], 'UTC', NOW, ID))
+    .toEqual([]);
 });
 
 it('the queue applies the fixes, and the recovered clip is sent', async () => {
