@@ -200,7 +200,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if oldest is not None:
             oldest_age = round(now - parse_instant(oldest).timestamp(), 1)
         backup_ok, backup_age = _last_backup(settings, now)
-        disk = shutil.disk_usage(settings.data_dir)
+        try:
+            disk = shutil.disk_usage(settings.data_dir)
+            disk_pct = round(100 * disk.used / (disk.used + disk.free)) if disk.total else None
+        except (OSError, ZeroDivisionError):
+            disk_pct = None
         # No note data here (CLAUDE.md rule 3): only what the monitoring checks need.
         return {
             "status": "ok",
@@ -210,8 +214,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "backup_ok": backup_ok,
             "backup_age_h": backup_age,
             # As df shows it: blocks reserved for root count as used.
-            "disk_used_pct": (round(100 * disk.used / (disk.used + disk.free))
-                              if disk.used + disk.free else None),
+            "disk_used_pct": disk_pct,
         }
 
     @private.post("/notes")

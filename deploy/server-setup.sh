@@ -73,11 +73,20 @@ fi
 
 echo "== SSH: keys only, no root"
 if [ -s "$USER_KEYS" ] && [ -s /root/.ssh/authorized_keys ] && [ "$all_copied" = yes ]; then
-  cat > /etc/ssh/sshd_config.d/99-voice-diary.conf <<'EOF'
+  # sshd keeps the first value it reads for each setting, and reads these files in
+  # name order. "00-" comes before cloud-init's "50-cloud-init.conf", so it wins.
+  rm -f /etc/ssh/sshd_config.d/99-voice-diary.conf
+  cat > /etc/ssh/sshd_config.d/00-voice-diary.conf <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 EOF
+  sshd -t
+  effective="$(sshd -T 2>/dev/null | grep -E '^(passwordauthentication|permitrootlogin) ' | sort | tr '\n' ' ')"
+  if [ "$effective" != "passwordauthentication no permitrootlogin no " ]; then
+    echo "sshd still says: $effective. Check /etc/ssh/sshd_config and its .d folder."
+    exit 1
+  fi
   systemctl reload ssh
   echo "Root and password logins are off. Log in as: ssh $OWNER@<server ip>"
 else
