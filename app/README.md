@@ -48,7 +48,7 @@ Always add libraries with `npx expo install <package>`, so the versions match SD
 
 ## Try it on the iPhone with the laptop as the server
 
-No Xcode, no Apple account and no cloud server: the free Expo Go app on the iPhone,
+No Xcode, no Apple account and no cloud server, only a free Expo account: the Expo Go app on the iPhone,
 and the server running in Docker on the Mac. The phone must be on the same Wi-Fi.
 
 1. `deploy/lan.sh` from the repository root. It lets Caddy also answer at
