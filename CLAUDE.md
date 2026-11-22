@@ -1,0 +1,47 @@
+# Voice diary
+
+A personal voice diary. An iPhone app records short push-to-talk notes and uploads
+them to my own server, which transcribes them with Whisper. Claude reads the notes
+through a read-only MCP connector.
+
+## Sources of truth
+
+- `docs/SPEC.md` is the source of truth. `docs/architecture.md`,
+  `docs/implementation-plan.md` and `docs/phase-1-plan.md` follow it.
+- If a change is ambiguous or contradicts the spec, stop and ask. Do not resolve the
+  open questions in SPEC section 9.
+- Do not add components, ports or flows that the spec does not describe.
+
+## Rules the code must keep
+
+Every review checks these.
+
+1. A note's status changes only in `server/diary/core/lifecycle.py`, and each move is
+   one transaction. An attempt is counted when a note is claimed. The third failure
+   makes the note failed. Retry sets attempts back to 0. Finish applies only if the
+   note is still transcribing, so a deleted note stays deleted.
+2. The app side and the Claude side meet only at `notes.db`. The MCP server opens the
+   database read-only, mounts only `/data/db`, and never sees audio.
+3. Every API route except `GET /v1/healthz` needs the bearer `APP_TOKEN`, compared in
+   constant time. `/healthz` returns no note data.
+4. Uploads are idempotent: 201 for a new note, 200 for the same id and bytes, 409 for
+   the same id with different bytes. The answer goes out only after the file and the
+   row are safely on disk.
+5. Days are `local_date`, the date where the note was recorded. Never use the
+   server's time zone or a fixed home time zone.
+6. In production the worker has no network. It loads models from disk
+   (`WHISPER_MODEL_DIR`) and never depends on a download at run time.
+7. Search input is plain words, never FTS5 syntax.
+8. No secrets in the repository: no tokens, keys or real env files.
+
+## Working in `server/`
+
+```sh
+uv sync --all-extras
+uv run pytest                                    # fast tests
+WHISPER_MODEL_DIR=.models uv run pytest -m slow  # real model; download it first (README)
+uv run ruff check .
+```
+
+- `av` stays below version 19, because faster-whisper 1.2 needs it.
+- `scripts/e2e.sh` checks a running API and worker end to end.
