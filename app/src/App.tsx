@@ -1,7 +1,6 @@
-import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, SafeAreaView, StyleSheet, Text, View }
-  from 'react-native';
+import { ActivityIndicator, Linking, Pressable, SafeAreaView, StatusBar, StyleSheet, Text,
+  useColorScheme, View } from 'react-native';
 
 import { DiaryProvider, useDiary } from './DiaryContext';
 import { NoteDetailScreen } from './screens/NoteDetailScreen';
@@ -24,6 +23,7 @@ export function isRecordLink(url: string | null | undefined): boolean {
 
 function Shell() {
   const c = useColors();
+  const dark = useColorScheme() === 'dark';
   const { ready } = useDiary();
   const [tab, setTab] = useState<Tab>('record');
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -45,7 +45,7 @@ function Shell() {
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: c.background }]}>
-      <StatusBar style="auto" />
+      <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} />
       <View style={[styles.top, { borderColor: c.border }]}>
         {selection ? (
           <Pressable onPress={() => setSelection(null)} accessibilityRole="button" hitSlop={12}>

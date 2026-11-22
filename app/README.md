@@ -82,3 +82,8 @@ built.
 - **Waking the app in the background** (`expo-background-task`) is optional in the
   plan and also not in the list.
 - **Navigation** is plain React state, because no navigation library is in the list.
+
+Beyond the spec's list there are only two packages, both needed by it: `expo-asset`, a
+required peer of expo-audio (`expo-doctor` fails without it), and `expo-dev-client`,
+which makes the development build the spec asks for. Adding them to SPEC 2.2 is the
+owner's call.

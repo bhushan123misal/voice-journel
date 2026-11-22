@@ -16,6 +16,8 @@
 # The result of the last run is written to <data folder>/backup.status, for example
 # "ok 2026-11-22T03:30:05Z" or "failed 2026-11-22T03:30:05Z upload of the database".
 set -euo pipefail
+# Cron starts with a bare PATH, and the AWS CLI installs into /usr/local/bin.
+export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DATA_DIR="$(cd "${DATA_DIR:-$HERE/data}" && pwd)"
 BUCKET="${BACKUP_BUCKET:?set BACKUP_BUCKET to the bucket name}"
@@ -35,6 +37,11 @@ finish() {
   mv -f "$STATUS.tmp" "$STATUS"
 }
 trap finish EXIT
+
+STEP="finding aws and sqlite3"
+for tool in aws sqlite3; do
+  command -v "$tool" > /dev/null || { echo "$tool is not installed or not on PATH" >&2; exit 1; }
+done
 
 STEP="checking the user"
 owner="$(stat -c %u "$DATA_DIR" 2>/dev/null || stat -f %u "$DATA_DIR")"
