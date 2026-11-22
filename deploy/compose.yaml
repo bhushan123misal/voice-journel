@@ -98,6 +98,7 @@ networks:
     internal: true
   # Caddy, and the MCP server from Phase 2, which needs GitHub and claude.ai.
   # Caddy's public ports and its certificate requests also use this network.
+  # It has full internet: limiting it to those two is still open (SPEC 10.10).
   claude_side: {}
 
 volumes:

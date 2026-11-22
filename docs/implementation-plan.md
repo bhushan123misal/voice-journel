@@ -19,6 +19,7 @@ How to use it:
 | Domain name | 9 | Step 1.7 |
 | How I log in to the server | 10.2 | Step 1.7 |
 | Sign-in provider: GitHub or Google | 9 | Step 2.1 |
+| How the MCP server's outbound limit is enforced | 10.10 | Step 2.1 |
 | Which credential Claude Code uses | 10.3 | Step 2.6 |
 | Apple Developer Program ($99 a year), or reinstalling the app every 7 days | 10.9 | Step 3.2 |
 | Whether audio is kept forever | 9 | Not blocking. Until I decide, backups expire nothing |
