@@ -240,7 +240,8 @@ my laptop.
   account behind a request.
 - **MCP server to claude.ai:** HTTPS with no credential, during sign-in only, to
   read Claude's published client details. This and GitHub are the MCP server's only
-  outbound connections.
+  outbound connections. A client ID that is a URL anywhere other than claude.ai or
+  claude.com is refused before anything is fetched.
 - **Backup job to B2:** HTTPS with the bucket's list-and-write application key.
 - **Me to the server:** SSH with my key, as the user with uid 1000. Password and
   root logins are off (10.2).
@@ -413,3 +414,10 @@ All agreed on 2026-11-22. "Was" quotes or summarises the brief.
     also reports the last backup and the disk use. *Was:* EC2 t4g.medium with an
     encrypted disk, S3 with the instance role, about $33 a month, and these questions
     open. The disk is no longer encrypted at rest.
+26. Found in a security review on 2026-11-29 and fixed: the MCP server refuses client
+    ID URLs outside claude.ai and claude.com before fetching them (section 6), allows
+    each address 10 client registrations an hour and everyone together 50 (each is a
+    record that is kept), and removes expired sign-in state, so strangers cannot fill
+    its disk. `/healthz` counts a disk as full when it runs
+    out of space or of files. The nightly backup reads `DATA_DIR` from `deploy/.env`,
+    as Compose does, so it follows a restored data folder.

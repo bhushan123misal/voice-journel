@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
-import shutil
 import sqlite3
 import time
 import uuid
@@ -127,6 +126,24 @@ def _last_backup(settings: Settings, now: float) -> tuple[bool | None, float | N
     return result == "ok", age
 
 
+def disk_used_pct(path: Path) -> int | None:
+    """How full the data folder's disk is, as df shows it, in space or in files, whichever
+    is fuller. Many small files can use up a disk's inodes while space is left, and then
+    nothing more can be written either. Blocks reserved for root count as used."""
+    try:
+        disk = os.statvfs(path)
+    except OSError:
+        return None
+    shares = []
+    used_blocks = disk.f_blocks - disk.f_bfree
+    if used_blocks + disk.f_bavail > 0:
+        shares.append(used_blocks / (used_blocks + disk.f_bavail))
+    # Some file systems have no fixed number of inodes and report 0.
+    if disk.f_files > 0:
+        shares.append((disk.f_files - disk.f_ffree) / disk.f_files)
+    return round(100 * max(shares)) if shares else None
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
     if len(settings.app_token) < 32:
@@ -200,11 +217,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if oldest is not None:
             oldest_age = round(now - parse_instant(oldest).timestamp(), 1)
         backup_ok, backup_age = _last_backup(settings, now)
-        try:
-            disk = shutil.disk_usage(settings.data_dir)
-            disk_pct = round(100 * disk.used / (disk.used + disk.free)) if disk.total else None
-        except (OSError, ZeroDivisionError):
-            disk_pct = None
+        disk_pct = disk_used_pct(settings.data_dir)
         # No note data here (CLAUDE.md rule 3): only what the monitoring checks need.
         return {
             "status": "ok",
@@ -213,7 +226,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "oldest_unfinished_age_s": oldest_age,
             "backup_ok": backup_ok,
             "backup_age_h": backup_age,
-            # As df shows it: blocks reserved for root count as used.
             "disk_used_pct": disk_pct,
         }
 

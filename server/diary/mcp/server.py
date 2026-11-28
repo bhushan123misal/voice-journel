@@ -17,9 +17,17 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AuthProvider
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from starlette.middleware import Middleware
 
 from diary.core.db import connect_readonly
+from diary.core.ratelimit import RateLimit
 from diary.mcp import reading
+from diary.mcp.auth import (
+    REGISTRATIONS_PER_HOUR,
+    REGISTRATIONS_PER_HOUR_IN_ALL,
+    McpSettings,
+    build_auth,
+)
 
 INSTRUCTIONS = """\
 This is my voice diary. During the day I record short spoken notes on my phone, such as
@@ -111,3 +119,23 @@ def build_server_with(open_db: ConnectionFactory, auth: AuthProvider | None = No
             return reading.get_note(conn, id, cursor)
 
     return server
+
+
+def build_app(settings: McpSettings):
+    """The MCP server as the container runs it: the tools behind the one-account sign-in.
+
+    Only requests for mcp.<domain> are served, which blocks DNS rebinding. Each client is
+    limited to RATE_LIMIT_PER_MINUTE requests (step 5.4), and to a few client
+    registrations an hour, with a cap for everyone together, because each one is a
+    record that is kept.
+    """
+    server = build_server(settings.db_path, auth=build_auth(settings))
+    return server.http_app(
+        path="/mcp", host_origin_protection=True,
+        allowed_hosts=[settings.host], allowed_origins=[settings.base_url],
+        middleware=[
+            Middleware(RateLimit, per_minute=settings.rate_limit_per_minute),
+            Middleware(RateLimit, per_hour=REGISTRATIONS_PER_HOUR, only=frozenset({"/register"})),
+            Middleware(RateLimit, per_hour=REGISTRATIONS_PER_HOUR_IN_ALL,
+                       only=frozenset({"/register"}), shared=True),
+        ])

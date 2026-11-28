@@ -1,13 +1,14 @@
 """Requests per minute, per client, for the API and the MCP server (implementation plan,
 step 5.4). Inside the Python apps, so Caddy needs no extra module.
 
-Each client has a bucket of `per_minute` requests that refills evenly over a minute.
-When it is empty the answer is 429 with Retry-After. The phone's queue treats 429 as
-"try again later", so it recovers by itself.
+Each client has a bucket of `limit` requests that refills evenly over its window (a
+minute, unless said otherwise). When it is empty the answer is 429 with Retry-After.
+The phone's queue treats 429 as "try again later", so it recovers by itself.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import time
@@ -27,13 +28,13 @@ class _Bucket:
 
 
 class RateLimiter:
-    def __init__(self, per_minute: int, clock: Callable[[], float] = time.monotonic,
-                 max_clients: int = MAX_CLIENTS) -> None:
-        if per_minute < 1:
-            raise ValueError("per_minute must be at least 1")
+    def __init__(self, limit: int, clock: Callable[[], float] = time.monotonic,
+                 max_clients: int = MAX_CLIENTS, window_s: float = 60.0) -> None:
+        if limit < 1:
+            raise ValueError("the limit must be at least 1")
         self.max_clients = max_clients
-        self.capacity = float(per_minute)
-        self.rate = per_minute / 60.0
+        self.capacity = float(limit)
+        self.rate = limit / window_s
         self.clock = clock
         self._buckets: dict[str, _Bucket] = {}
 
@@ -67,31 +68,58 @@ class RateLimiter:
 
 def client_key(scope: Scope) -> str:
     """The client's address. Behind Caddy that is the last X-Forwarded-For entry, which
-    Caddy sets itself; a client cannot choose it."""
-    for name, value in scope.get("headers") or []:
-        if name == b"x-forwarded-for":
-            last = value.decode("latin-1").split(",")[-1].strip()
-            if last:
-                return last
-    client = scope.get("client")
-    return client[0] if client else "unknown"
+    Caddy sets itself; a client cannot choose it. Several header lines count as one
+    list, in order (RFC 9110), so the last entry overall is the one a proxy added. An IPv6
+    client usually has a whole /64 to pick addresses from, so the /64 counts as one
+    client; an IPv4 address written as IPv6 (::ffff:a.b.c.d) stays that IPv4 address."""
+    entries = [entry.strip()
+               for name, value in scope.get("headers") or [] if name == b"x-forwarded-for"
+               for entry in value.decode("latin-1").split(",")]
+    entries = [entry for entry in entries if entry]
+    if entries:
+        address = entries[-1]
+    else:
+        client = scope.get("client")
+        address = client[0] if client else "unknown"
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 class RateLimit:
-    """Pure ASGI middleware, so a refused request is answered before its body is read."""
+    """Pure ASGI middleware, so a refused request is answered before its body is read.
 
-    def __init__(self, app: ASGIApp, *, per_minute: int = DEFAULT_PER_MINUTE,
-                 exempt: frozenset[str] = frozenset(),
+    `per_minute` or `per_hour` requests for each client, or for everyone together with
+    `shared`. `exempt` paths are never limited; with `only`, just those paths are.
+    """
+
+    def __init__(self, app: ASGIApp, *, per_minute: int | None = None,
+                 per_hour: int | None = None, exempt: frozenset[str] = frozenset(),
+                 only: frozenset[str] | None = None, shared: bool = False,
                  clock: Callable[[], float] = time.monotonic) -> None:
+        if per_minute is not None and per_hour is not None:
+            raise ValueError("give per_minute or per_hour, not both")
         self.app = app
         self.exempt = exempt
-        self.limiter = RateLimiter(per_minute, clock)
+        self.only = only
+        self.shared = shared
+        if per_hour is not None:
+            self.limiter = RateLimiter(per_hour, clock, window_s=3600.0)
+        else:
+            self.limiter = RateLimiter(per_minute or DEFAULT_PER_MINUTE, clock)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] in self.exempt:
+        if (scope["type"] != "http" or scope["path"] in self.exempt
+                or (self.only is not None and scope["path"] not in self.only)):
             await self.app(scope, receive, send)
             return
-        wait = self.limiter.check(client_key(scope))
+        wait = self.limiter.check("everyone" if self.shared else client_key(scope))
         if not wait:
             await self.app(scope, receive, send)
             return

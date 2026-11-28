@@ -28,7 +28,27 @@ if [ -f "$ENV_FILE" ]; then
   . "$ENV_FILE"
   set +a
 fi
-DATA_DIR="$(cd "${DATA_DIR:-$HERE/data}" && pwd)"
+# The data folder: DATA_DIR from the environment or backup.env, else from deploy/.env,
+# where Compose reads it too (that is where a restored folder is switched on), else
+# deploy/data. As for Compose, a relative path there is relative to deploy/.
+if [ -z "${DATA_DIR:-}" ] && [ -f "$HERE/.env" ]; then
+  DATA_DIR="$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}DATA_DIR[[:space:]]*=[[:space:]]*//p' \
+    "$HERE/.env" | tail -n 1 | tr -d '\r')"
+  case "$DATA_DIR" in
+    *'$'*) echo "DATA_DIR in $HERE/.env uses a variable. Write the full path there." >&2
+           exit 1 ;;
+  esac
+  # A quoted value ends at its closing quote; otherwise a " #" starts a comment.
+  case "$DATA_DIR" in
+    \"*) DATA_DIR="${DATA_DIR#\"}"; DATA_DIR="${DATA_DIR%%\"*}" ;;
+    \'*) DATA_DIR="${DATA_DIR#\'}"; DATA_DIR="${DATA_DIR%%\'*}" ;;
+    *) DATA_DIR="$(printf '%s' "$DATA_DIR" | sed 's/[[:space:]]#.*//; s/[[:space:]]*$//')" ;;
+  esac
+  case "$DATA_DIR" in ""|/*) ;; *) DATA_DIR="$HERE/$DATA_DIR" ;; esac
+fi
+DATA_DIR="${DATA_DIR:-$HERE/data}"
+[ -d "$DATA_DIR" ] || { echo "The data folder $DATA_DIR does not exist." >&2; exit 1; }
+DATA_DIR="$(cd "$DATA_DIR" && pwd)"
 BUCKET="${BACKUP_BUCKET:?set BACKUP_BUCKET in backup.env}"
 # B2 (or any S3-compatible store) needs its endpoint. Empty means AWS S3 itself.
 ENDPOINT=()

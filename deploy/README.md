@@ -193,7 +193,8 @@ reports, so a failed backup reaches me by email (see "Monitoring").
 
    It rebuilds a data folder from the bucket alone and checks every note's audio file
    against its SHA-256. To switch a server to it: stop the stack, point `DATA_DIR` in
-   `deploy/.env` at it, start the stack.
+   `deploy/.env` at it, start the stack. `backup.sh` reads the same line, so the
+   nightly backup follows.
 
 `deploy/tests/backup-test.sh` runs both scripts against a fake S3 folder; the test
 workflow runs it on every pull request. A note deleted on the server keeps its audio
