@@ -137,7 +137,13 @@ class OneAccountGitHubProvider(GitHubProvider):
         if state_files is not None:
             # FastMCP removes expired sign-in state (unfinished sign-ins, old tokens) at
             # most hourly, but only from a store it made itself. Ours is handed to that
-            # same cleanup, so the state folder cannot fill the disk.
+            # same cleanup, so the state folder cannot fill the disk. That cleanup is
+            # FastMCP's own code, so a FastMCP that no longer has it stops the server
+            # here instead of letting the folder grow unnoticed.
+            if not (hasattr(self, "_default_file_store")
+                    and callable(getattr(self, "_maybe_cull_expired_state", None))):
+                raise RuntimeError("This FastMCP has no state cleanup to hand the store "
+                                   "to. Check diary/mcp/auth.py before upgrading.")
             self._default_file_store = state_files
 
     async def get_client(self, client_id: str):  # type: ignore[override]

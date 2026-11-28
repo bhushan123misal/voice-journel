@@ -236,3 +236,10 @@ def test_expired_sign_in_state_is_removed_from_disk(mcp_settings):
         return before, len(files())
     before, after = asyncio.run(go())
     assert after == before - 1
+
+
+def test_a_fastmcp_without_the_state_cleanup_stops_the_server(mcp_settings, monkeypatch):
+    from fastmcp.server.auth.oauth_proxy.proxy import OAuthProxy
+    monkeypatch.delattr(OAuthProxy, "_maybe_cull_expired_state")
+    with pytest.raises(RuntimeError, match="no state cleanup"):
+        build_auth(mcp_settings)
