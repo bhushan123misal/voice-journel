@@ -95,19 +95,20 @@ def client_key(scope: Scope) -> str:
 class RateLimit:
     """Pure ASGI middleware, so a refused request is answered before its body is read.
 
-    `per_minute` or `per_hour` requests for each client. `exempt` paths are never
-    limited; with `only`, just those paths are.
+    `per_minute` or `per_hour` requests for each client, or for everyone together with
+    `shared`. `exempt` paths are never limited; with `only`, just those paths are.
     """
 
     def __init__(self, app: ASGIApp, *, per_minute: int | None = None,
                  per_hour: int | None = None, exempt: frozenset[str] = frozenset(),
-                 only: frozenset[str] | None = None,
+                 only: frozenset[str] | None = None, shared: bool = False,
                  clock: Callable[[], float] = time.monotonic) -> None:
         if per_minute is not None and per_hour is not None:
             raise ValueError("give per_minute or per_hour, not both")
         self.app = app
         self.exempt = exempt
         self.only = only
+        self.shared = shared
         if per_hour is not None:
             self.limiter = RateLimiter(per_hour, clock, window_s=3600.0)
         else:
@@ -118,7 +119,7 @@ class RateLimit:
                 or (self.only is not None and scope["path"] not in self.only)):
             await self.app(scope, receive, send)
             return
-        wait = self.limiter.check(client_key(scope))
+        wait = self.limiter.check("everyone" if self.shared else client_key(scope))
         if not wait:
             await self.app(scope, receive, send)
             return

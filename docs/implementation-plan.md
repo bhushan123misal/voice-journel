@@ -460,7 +460,8 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
   the token check, so token guesses are limited too; `/v1/healthz` is never limited.
   Through Caddy on the laptop, a burst of 125 got 123 answers and then 429.
   Since 2026-11-29 the MCP server also allows each address 10 client registrations an
-  hour (each is a sign-in record that is kept), and FastMCP's hourly cleanup removes
+  hour, and 50 an hour in all (each is a sign-in record that is kept), and FastMCP's
+  hourly cleanup removes
   expired sign-in state from the `/state` volume (SPEC change 26).
 
 **Done when**

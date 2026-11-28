@@ -18,6 +18,7 @@ from fastmcp.utilities.tests import run_asgi_lifespan
 
 from diary.mcp.auth import (
     REGISTRATIONS_PER_HOUR,
+    REGISTRATIONS_PER_HOUR_IN_ALL,
     OneAccountGitHubProvider,
     build_auth,
     is_claude_client_id,
@@ -177,6 +178,14 @@ def test_client_registrations_are_limited_per_address(mcp_settings):
     assert codes[:REGISTRATIONS_PER_HOUR] == [201] * REGISTRATIONS_PER_HOUR
     assert codes[REGISTRATIONS_PER_HOUR] == 429
     assert codes[-1] == 201
+
+
+def test_client_registrations_from_many_addresses_are_capped_in_all(mcp_settings):
+    # Registrations never expire, so many addresses must not add up without end.
+    calls = [register(f"198.51.100.{n}") for n in range(REGISTRATIONS_PER_HOUR_IN_ALL + 1)]
+    codes = [answer.status_code for answer in requests(mcp_settings, *calls)]
+    assert codes[:-1] == [201] * REGISTRATIONS_PER_HOUR_IN_ALL
+    assert codes[-1] == 429
 
 
 @pytest.mark.parametrize("client_id", [

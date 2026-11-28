@@ -22,7 +22,12 @@ from starlette.middleware import Middleware
 from diary.core.db import connect_readonly
 from diary.core.ratelimit import RateLimit
 from diary.mcp import reading
-from diary.mcp.auth import REGISTRATIONS_PER_HOUR, McpSettings, build_auth
+from diary.mcp.auth import (
+    REGISTRATIONS_PER_HOUR,
+    REGISTRATIONS_PER_HOUR_IN_ALL,
+    McpSettings,
+    build_auth,
+)
 
 INSTRUCTIONS = """\
 This is my voice diary. During the day I record short spoken notes on my phone, such as
@@ -121,7 +126,8 @@ def build_app(settings: McpSettings):
 
     Only requests for mcp.<domain> are served, which blocks DNS rebinding. Each client is
     limited to RATE_LIMIT_PER_MINUTE requests (step 5.4), and to a few client
-    registrations an hour, because each one is a record that is kept.
+    registrations an hour, with a cap for everyone together, because each one is a
+    record that is kept.
     """
     server = build_server(settings.db_path, auth=build_auth(settings))
     return server.http_app(
@@ -130,4 +136,6 @@ def build_app(settings: McpSettings):
         middleware=[
             Middleware(RateLimit, per_minute=settings.rate_limit_per_minute),
             Middleware(RateLimit, per_hour=REGISTRATIONS_PER_HOUR, only=frozenset({"/register"})),
+            Middleware(RateLimit, per_hour=REGISTRATIONS_PER_HOUR_IN_ALL,
+                       only=frozenset({"/register"}), shared=True),
         ])

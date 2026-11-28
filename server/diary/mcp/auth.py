@@ -44,8 +44,11 @@ CLIENT_REDIRECTS = [
 CLIENT_ID_HOSTS = ("claude.ai", "claude.com")
 _HOST_NAME = re.compile(r"[a-z0-9.-]+")
 # Open client registration writes a record that never expires. Claude uses its URL
-# client ID instead, so a few registrations an hour per address are plenty.
+# client ID instead, so a few registrations an hour per address are plenty, and a cap
+# for everyone together keeps many addresses from adding up: at most about 1,200 small
+# files a day.
 REGISTRATIONS_PER_HOUR = 10
+REGISTRATIONS_PER_HOUR_IN_ALL = 50
 # Enough to read the account's user ID. FastMCP's default, "user", could also change
 # the profile.
 GITHUB_SCOPES = ["read:user"]

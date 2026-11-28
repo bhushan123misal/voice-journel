@@ -416,7 +416,8 @@ All agreed on 2026-11-22. "Was" quotes or summarises the brief.
     open. The disk is no longer encrypted at rest.
 26. Found in a security review on 2026-11-29 and fixed: the MCP server refuses client
     ID URLs outside claude.ai and claude.com before fetching them (section 6), allows
-    each address 10 client registrations an hour, and removes expired sign-in state,
-    so strangers cannot fill its disk. `/healthz` counts a disk as full when it runs
+    each address 10 client registrations an hour and everyone together 50 (each is a
+    record that is kept), and removes expired sign-in state, so strangers cannot fill
+    its disk. `/healthz` counts a disk as full when it runs
     out of space or of files. The nightly backup reads `DATA_DIR` from `deploy/.env`,
     as Compose does, so it follows a restored data folder.
