@@ -34,8 +34,10 @@ fi
 if [ -z "${DATA_DIR:-}" ] && [ -f "$HERE/.env" ]; then
   DATA_DIR="$(sed -n 's/^[[:space:]]*DATA_DIR[[:space:]]*=[[:space:]]*//p' "$HERE/.env" |
     tail -n 1 | tr -d '\r')"
+  # A quoted value ends at its closing quote; otherwise a " #" starts a comment.
   case "$DATA_DIR" in
-    \"*\"|\'*\') DATA_DIR="${DATA_DIR:1:${#DATA_DIR}-2}" ;;
+    \"*) DATA_DIR="${DATA_DIR#\"}"; DATA_DIR="${DATA_DIR%%\"*}" ;;
+    \'*) DATA_DIR="${DATA_DIR#\'}"; DATA_DIR="${DATA_DIR%%\'*}" ;;
     *) DATA_DIR="$(printf '%s' "$DATA_DIR" | sed 's/[[:space:]]#.*//; s/[[:space:]]*$//')" ;;
   esac
   case "$DATA_DIR" in ""|/*) ;; *) DATA_DIR="$HERE/$DATA_DIR" ;; esac

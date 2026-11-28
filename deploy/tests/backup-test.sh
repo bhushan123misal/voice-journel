@@ -98,7 +98,8 @@ ok "a failed backup is recorded: $(cat "$WORK/data/backup.status")"
 mkdir -p "$WORK/deploy-copy" "$WORK/data-2"
 cp "$DEPLOY/backup.sh" "$WORK/deploy-copy/"
 cp -R "$WORK/data/db" "$WORK/data/audio" "$WORK/data-2/"
-for line in "DATA_DIR=../data-2" "DATA_DIR=\"$WORK/data-2\"" "DATA_DIR=$WORK/data-2   # restored"; do
+for line in "DATA_DIR=../data-2" "DATA_DIR=\"$WORK/data-2\"" "DATA_DIR=$WORK/data-2   # restored" \
+            "DATA_DIR=\"$WORK/data-2\"  # restored" "DATA_DIR='../data-2'"; do
   printf 'COMPOSE_PROJECT_NAME=diary\n%s\n' "$line" > "$WORK/deploy-copy/.env"
   rm -f "$WORK/data-2/backup.status"
   (unset DATA_DIR; BACKUP_ENV="$WORK/backup.env" "$WORK/deploy-copy/backup.sh" > /dev/null) ||
