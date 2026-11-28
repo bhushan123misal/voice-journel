@@ -65,4 +65,5 @@ uv run ruff check .
 - The upload queue follows SPEC 2.2 exactly: delete the local file only after 201 or
   200, park on 400/409/413/415/422, retry everything else forever.
 - `npx tsc --noEmit`, `npx eslint src` and `npx jest` must pass (`app/README.md` has
-  the Docker command, because this Mac has no Node).
+  the PATH line for Homebrew's `node@24`, and a Docker command for a Mac without
+  Node).
