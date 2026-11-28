@@ -25,7 +25,7 @@ if command -v npx > /dev/null; then
     logout|whoami) exec npx expo "$1" ;;
   esac
   [ -n "$LAN_IP" ] || { echo "No Wi-Fi address found. Set LAN_IP=<the Mac's address>."; exit 1; }
-  [ -d node_modules ] || npm ci --no-audit --no-fund
+  [ -f node_modules/.package-lock.json ] || npm ci --no-audit --no-fund
   REACT_NATIVE_PACKAGER_HOSTNAME="$LAN_IP" exec npx expo start --go --lan
 fi
 

@@ -25,7 +25,7 @@ fi
 command -v npx > /dev/null || { echo "Node 24 is missing: brew install node@24"; exit 1; }
 xcodebuild -version > /dev/null 2>&1 \
   || { echo "Xcode is missing. Install it from the App Store and open it once."; exit 1; }
-[ -d node_modules ] || npm ci --no-audit --no-fund
+[ -f node_modules/.package-lock.json ] || npm ci --no-audit --no-fund
 config=Release
 [ "${1:-}" = debug ] && config=Debug
 exec npx expo run:ios --device --configuration "$config"
