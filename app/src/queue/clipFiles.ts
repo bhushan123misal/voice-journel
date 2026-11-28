@@ -14,6 +14,23 @@ export function clipFile(name: string): File {
   return new File(clipsDirectory(), name);
 }
 
+/** A file uri or path, spelled one way: no file://, decoded, no /private on iOS. */
+function plainPath(uri: string): string {
+  let path = uri.replace(/^file:\/\/(localhost)?/i, '');
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // not encoded, or encoded badly: compare it as it is
+  }
+  // On iOS /var and /tmp are links into /private, and paths come back both ways.
+  return path.replace(/\/{2,}/g, '/').replace(/^\/private(?=\/(var|tmp)\/)/, '').replace(/\/$/, '');
+}
+
+/** Whether two uris name the same file, however each is spelled. */
+export function samePath(a: string, b: string): boolean {
+  return plainPath(a) === plainPath(b);
+}
+
 export class DocumentClipFiles implements ClipFiles {
   list(): ClipFileInfo[] {
     const folder = clipsDirectory();
@@ -61,13 +78,13 @@ export class DocumentClipFiles implements ClipFiles {
     const destination = clipFile(name);
     if (!uri) return destination.exists;
     const source = new File(uri);
-    const same = (a: string, b: string) =>
-      decodeURI(a).replace(/^file:\/\//, '') === decodeURI(b).replace(/^file:\/\//, '');
-    if (same(source.uri, destination.uri)) return destination.exists;
-    if (!source.exists) return destination.exists;
+    if (samePath(source.uri, destination.uri)) return destination.exists;
+    // A clip of this name is already in the clips folder. It may well be the source
+    // under another spelling of its path, so it is kept and nothing is deleted.
+    if (destination.exists) return true;
+    if (!source.exists) return false;
     const folder = clipsDirectory();
     if (!folder.exists) folder.create({ intermediates: true });
-    if (destination.exists) destination.delete();
     await source.move(destination);
     return clipFile(name).exists;
   }

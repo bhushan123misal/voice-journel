@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Pressable, SafeAreaView, StatusBar, StyleSheet, Text,
   useColorScheme, View } from 'react-native';
 
@@ -27,14 +27,17 @@ function Shell() {
   const { ready } = useDiary();
   const [tab, setTab] = useState<Tab>('record');
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [startToken, setStartToken] = useState(0);
+  // Set by the quick trigger, and cleared by the Record screen when it starts the clip,
+  // so each link starts one recording.
+  const [startPending, setStartPending] = useState(false);
+  const startHandled = useCallback(() => setStartPending(false), []);
 
   useEffect(() => {
     const open = (url: string | null | undefined) => {
       if (!isRecordLink(url)) return;
       setSelection(null);
       setTab('record');
-      setStartToken((t) => t + 1);
+      setStartPending(true);
     };
     void Linking.getInitialURL().then(open);
     const subscription = Linking.addEventListener('url', (event) => open(event.url));
@@ -42,6 +45,7 @@ function Shell() {
   }, []);
 
   const title = selection ? 'Note' : TABS.find((t) => t.key === tab)!.title;
+  const showRecord = !selection && tab === 'record';
 
   return (
     <SafeAreaView style={[styles.fill, { backgroundColor: c.background }]}>
@@ -58,15 +62,22 @@ function Shell() {
       <View style={styles.fill}>
         {!ready ? (
           <ActivityIndicator style={styles.loading} />
-        ) : selection ? (
-          <NoteDetailScreen key={`${selection.kind}:${selection.id}`} selection={selection}
-                            onClose={() => setSelection(null)} />
-        ) : tab === 'record' ? (
-          <RecordScreen startToken={startToken} />
-        ) : tab === 'notes' ? (
-          <NotesScreen onOpen={setSelection} />
         ) : (
-          <SettingsScreen onOpen={setSelection} />
+          <>
+            {/* Always mounted, only hidden: it holds the recorder, and unmounting it
+                would stop a recording when I open another tab. */}
+            <View style={showRecord ? styles.fill : styles.hidden}>
+              <RecordScreen startPending={startPending} onStartHandled={startHandled} />
+            </View>
+            {selection ? (
+              <NoteDetailScreen key={`${selection.kind}:${selection.id}`} selection={selection}
+                                onClose={() => setSelection(null)} />
+            ) : tab === 'notes' ? (
+              <NotesScreen onOpen={setSelection} />
+            ) : tab === 'settings' ? (
+              <SettingsScreen onOpen={setSelection} />
+            ) : null}
+          </>
         )}
       </View>
       <View style={[styles.tabs, { borderColor: c.border, backgroundColor: c.surface }]}
@@ -96,6 +107,7 @@ export default function App() {
 
 const styles = StyleSheet.create({
   fill: { flex: 1 },
+  hidden: { display: 'none' },
   loading: { marginTop: 48 },
   top: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',

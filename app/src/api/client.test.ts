@@ -1,4 +1,8 @@
-import { ApiError, audioSource, deleteNote, editNote, listNotes, testConnection } from './client';
+import { File } from 'expo-file-system';
+
+import { makeClip } from '../queue/testing';
+import { ApiError, audioSource, deleteNote, editNote, listNotes, testConnection, uploadClip }
+  from './client';
 
 const settings = { serverUrl: 'https://api.example.com', token: 't'.repeat(40) };
 
@@ -57,4 +61,17 @@ it('plays audio with the token in a header', () => {
     uri: 'https://api.example.com/v1/notes/n1/audio',
     headers: { Authorization: `Bearer ${settings.token}` },
   });
+});
+
+it('uploads a clip in the background with the queue\'s abort signal', async () => {
+  const upload = jest.spyOn(File.prototype, 'upload')
+    .mockResolvedValue({ status: 201, body: '{}', headers: {} });
+  const clip = makeClip();
+  const controller = new AbortController();
+  await expect(uploadClip(settings, clip, controller.signal)).resolves.toEqual({ status: 201, body: '{}' });
+  expect(upload).toHaveBeenCalledWith('https://api.example.com/v1/notes', expect.objectContaining({
+    httpMethod: 'POST', fieldName: 'audio', sessionType: 'background', signal: controller.signal,
+    parameters: expect.objectContaining({ id: clip.id }),
+  }));
+  upload.mockRestore();
 });

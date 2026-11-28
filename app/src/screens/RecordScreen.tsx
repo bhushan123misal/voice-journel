@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useDiary } from '../DiaryContext';
@@ -16,10 +16,14 @@ const LABELS: Record<Phase, string> = {
 };
 
 /**
- * The Record screen (SPEC sections 2.1 and 2.2). `startToken` changes when the quick
- * trigger opens the app, which starts a hands-free recording (step 3.7).
+ * The Record screen (SPEC sections 2.1 and 2.2). It stays mounted while other tabs are
+ * shown, so a recording goes on. `startPending` is set when the quick trigger opens the
+ * app, which starts a hands-free recording (step 3.7); `onStartHandled` clears it.
  */
-export function RecordScreen({ startToken }: { startToken: number }) {
+export function RecordScreen({ startPending, onStartHandled }: {
+  startPending: boolean;
+  onStartHandled: () => void;
+}) {
   const c = useColors();
   const diary = useDiary();
   const [message, setMessage] = useState<string | null>(null);
@@ -38,13 +42,12 @@ export function RecordScreen({ startToken }: { startToken: number }) {
     },
   });
 
-  const handled = useRef(0);
+  // Each request is used once, even if a clip is already being recorded.
   useEffect(() => {
-    if (startToken > handled.current && diary.ready) {
-      handled.current = startToken;
-      if (recorder.phase === 'idle') void recorder.startLocked();
-    }
-  }, [startToken, diary.ready, recorder]);
+    if (!startPending || !diary.ready) return;
+    onStartHandled();
+    if (recorder.phase === 'idle') void recorder.startLocked();
+  }, [startPending, diary.ready, onStartHandled, recorder]);
 
   const waiting = diary.clips.filter((clip) => clip.state === 'queued').length;
   const parked = diary.clips.filter((clip) => clip.state === 'parked' || clip.state === 'missing').length;

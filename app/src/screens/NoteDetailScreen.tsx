@@ -13,11 +13,13 @@ import { Selection } from './NotesScreen';
 
 function Player({ source }: { source: AudioSource }) {
   const c = useColors();
+  // A recording can go on behind this screen. Leaving the recording mode would stop it.
+  const { recording } = useDiary();
   const player = useAudioPlayer(source);
   const status = useAudioPlayerStatus(player);
   useEffect(() => {
-    void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
-  }, []);
+    if (!recording) void setAudioModeAsync({ playsInSilentMode: true, allowsRecording: false });
+  }, [recording]);
   const toggle = () => {
     if (status.playing) {
       player.pause();
@@ -29,9 +31,10 @@ function Player({ source }: { source: AudioSource }) {
   return (
     <View style={styles.player}>
       <Button title={status.playing ? 'Pause' : 'Play'} onPress={toggle} kind="primary"
-              disabled={!status.isLoaded} style={styles.playButton} />
+              disabled={!status.isLoaded || recording} style={styles.playButton} />
       <Text style={{ color: c.muted, fontVariant: ['tabular-nums'] }}>
-        {formatDuration(status.currentTime * 1000)} / {formatDuration(status.duration * 1000)}
+        {recording ? 'Stop recording to play.'
+          : `${formatDuration(status.currentTime * 1000)} / ${formatDuration(status.duration * 1000)}`}
       </Text>
     </View>
   );
@@ -189,7 +192,8 @@ function PhoneClip({ id, onClose }: { id: string; onClose: () => void }) {
               status={clip.state === 'parked' ? 'refused by the server' : clip.state === 'missing'
                 ? 'file missing' : 'on the phone, not uploaded yet'} />
       {clip.lastError ? <Banner text={clip.lastError} /> : null}
-      {file.exists ? <Card><Player source={{ uri: file.uri }} /></Card> : null}
+      {file.exists && clip.state !== 'recording'
+        ? <Card><Player source={{ uri: file.uri }} /></Card> : null}
       <Card>
         <Text style={{ color: c.muted, marginBottom: 12 }}>
           {stuck ? 'You can send it again or throw it away.'

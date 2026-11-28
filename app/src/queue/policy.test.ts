@@ -1,4 +1,4 @@
-import { classify, errorDetail, retryDelay, RETRY_MAX_MS } from './policy';
+import { answerIsFor, classify, errorDetail, retryDelay, RETRY_MAX_MS, uploadDeadlineMs } from './policy';
 
 describe('classify (SPEC 2.2)', () => {
   it.each([200, 201])('%i confirms: the server has the clip', (status) => {
@@ -36,5 +36,26 @@ describe('errorDetail', () => {
     expect(errorDetail('{"detail":"id must be a UUID"}')).toBe('id must be a UUID');
     expect(errorDetail('<html>')).toBe('');
     expect(errorDetail('{"detail":[{"loc":["id"]}]}')).toBe('');
+  });
+});
+
+describe('uploadDeadlineMs', () => {
+  it('is 2 minutes plus 1 minute per MB', () => {
+    expect(uploadDeadlineMs(0)).toBe(120_000);
+    expect(uploadDeadlineMs(240_000)).toBe(120_000 + 14_400);
+    // A 30-minute clip at 32 kbit/s is about 7.2 MB.
+    expect(uploadDeadlineMs(7_200_000)).toBe(120_000 + 432_000);
+  });
+});
+
+describe('answerIsFor', () => {
+  const id = '6a5550bc-f704-4370-bed1-727524d1fb03';
+  it('is true only for the note with this id', () => {
+    expect(answerIsFor(JSON.stringify({ id, status: 'pending' }), id)).toBe(true);
+    expect(answerIsFor(JSON.stringify({ id: id.toUpperCase() }), id)).toBe(false);
+    expect(answerIsFor('{}', id)).toBe(false);
+    expect(answerIsFor('null', id)).toBe(false);
+    expect(answerIsFor('<html></html>', id)).toBe(false);
+    expect(answerIsFor('', id)).toBe(false);
   });
 });

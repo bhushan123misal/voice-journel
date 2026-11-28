@@ -62,8 +62,11 @@ export interface ClipFiles {
 
 export type UploadAnswer = { status: number; body: string };
 
-/** Sends one clip. Resolves with any HTTP answer; rejects only if none came back. */
-export type UploadClip = (clip: Clip) => Promise<UploadAnswer>;
+/**
+ * Sends one clip. Resolves with any HTTP answer; rejects only if none came back.
+ * `signal` is aborted when the queue gives up on this try.
+ */
+export type UploadClip = (clip: Clip, signal: AbortSignal) => Promise<UploadAnswer>;
 
 export const MIN_CLIP_MS = 500;
 export const MAX_CLIP_MS = 30 * 60_000;
