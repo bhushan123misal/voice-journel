@@ -24,6 +24,8 @@ type Diary = {
   revision: number;
   bump: () => void;
   queue: UploadQueue | null;
+  /** A clip is being recorded or saved now. */
+  recording: boolean;
   recordingStarted: (clip: NewClip) => Promise<void>;
   recordingFinished: (id: string, durationMs: number, uri: string | null) => Promise<void>;
   recordingDiscarded: (id: string, file: string, uri: string | null) => Promise<void>;
@@ -47,7 +49,15 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
   const storeRef = useRef<SqliteClipStore | null>(null);
   const settingsRef = useRef<ServerSettings | null>(null);
   const files = useMemo(() => new DocumentClipFiles(), []);
-  const recordingNow = useRef<string | null>(null);
+  // The clips a recorder has started and not yet saved or thrown away. Nothing else
+  // touches their rows while they are here.
+  const owned = useRef(new Set<string>());
+  const [recording, setRecording] = useState(false);
+  const own = useCallback((id: string, mine: boolean) => {
+    if (mine) owned.current.add(id);
+    else owned.current.delete(id);
+    setRecording(owned.current.size > 0);
+  }, []);
 
   const refresh = useCallback(async () => {
     if (storeRef.current) setClips(await storeRef.current.all());
@@ -62,10 +72,10 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
       storeRef.current = store;
       settingsRef.current = saved;
       setSettings(saved);
-      made = new UploadQueue(store, files, async (clip) => {
+      made = new UploadQueue(store, files, async (clip, signal) => {
         const current = settingsRef.current;
         if (!current) throw new Error('No server is set in Settings.');
-        return uploadClip(current, clip);
+        return uploadClip(current, clip, signal);
       }, {
         changed: () => {
           void refresh();
@@ -73,7 +83,7 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
         },
         settingsWarning: setWarning,
       });
-      await made.reconcile(deviceTimeZone(), recordingNow.current);
+      await made.reconcile(deviceTimeZone(), owned.current);
       setQueue(made);
       await refresh();
       setReady(true);
@@ -85,74 +95,92 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     };
   }, [files, refresh]);
 
-  // When the app comes back, waiting clips are tried at once (step 3.5).
+  // When the app comes back, waiting clips are tried at once (step 3.5). A recording
+  // that no recorder owns any more is queued first, as at launch.
   useEffect(() => {
+    if (!queue) return;
     const subscription = AppState.addEventListener('change', (next) => {
-      if (next === 'active' && queue) void queue.wakeUp();
+      if (next !== 'active') return;
+      void queue.recoverRecordings(() => owned.current)
+        .catch(() => 0)
+        .then(() => queue.wakeUp());
     });
     return () => subscription.remove();
   }, [queue]);
 
   const updateSettings = useCallback(async (next: ServerSettings) => {
     await saveSettings(next);
+    const before = settingsRef.current;
     settingsRef.current = next;
     setSettings(next);
     setWarning(null);
     setRevision((r) => r + 1);
-    if (queue) void queue.wakeUp();
+    if (!queue) return;
+    // An upload still waiting on the old address would hold up the queue.
+    if (before?.serverUrl !== next.serverUrl || before?.token !== next.token) {
+      queue.abortUpload('Stopped for the new settings.');
+    }
+    void queue.wakeUp();
   }, [queue]);
 
   const recordingStarted = useCallback(async (clip: NewClip) => {
     const store = storeRef.current;
     // Throwing makes the recorder give up before it records anything.
     if (!store) throw new Error('The queue is not open yet.');
-    recordingNow.current = clip.id;
+    // Owned before the row exists. If this throws, the recorder discards the clip.
+    own(clip.id, true);
     // The row, and the start time and zone next to the file, are written before
     // anything else happens to the clip (step 3.4).
     await files.writeMeta(clip.id, { startedAt: clip.startedAt, timeZone: clip.timeZone });
     await store.insert({ ...clip, durationMs: 0, state: 'recording', attempts: 0,
                          nextAttemptAt: 0, lastError: null });
     await refresh();
-  }, [files, refresh]);
+  }, [files, own, refresh]);
 
   const recordingFinished = useCallback(async (id: string, durationMs: number,
                                              uri: string | null) => {
-    recordingNow.current = null;
     let kept = false;
     let problem = '';
     try {
-      kept = await files.adopt(uri, `${id}.m4a`);
-    } catch (error) {
-      problem = error instanceof Error ? ` ${error.message}` : '';
-    }
-    if (!kept) {
-      await storeRef.current?.update(id, {
-        state: 'missing', durationMs,
-        lastError: `The recording could not be saved.${problem} The recorder said: ${uri ?? 'no file'}`,
-      });
+      try {
+        kept = await files.adopt(uri, `${id}.m4a`);
+      } catch (error) {
+        problem = error instanceof Error ? ` ${error.message}` : '';
+      }
+      if (!kept) {
+        await storeRef.current?.update(id, {
+          state: 'missing', durationMs,
+          lastError: `The recording could not be saved.${problem} The recorder said: ${uri ?? 'no file'}`,
+        });
+        return;
+      }
+      await storeRef.current?.update(id, { state: 'queued', durationMs, nextAttemptAt: Date.now() });
+    } finally {
+      // Let go only once the row is written, so nothing else takes it meanwhile.
+      own(id, false);
       await refresh();
-      return;
     }
-    await storeRef.current?.update(id, { state: 'queued', durationMs, nextAttemptAt: Date.now() });
-    await refresh();
     if (queue) void queue.run();
-  }, [files, queue, refresh]);
+  }, [files, own, queue, refresh]);
 
   const recordingDiscarded = useCallback(async (id: string, file: string, uri: string | null) => {
-    recordingNow.current = null;
-    if (files.exists(file)) files.remove(file);
-    if (uri) {
-      try {
-        const left = new File(uri);
-        if (left.exists) left.delete();
-      } catch {
-        // nothing to clean up
+    try {
+      if (files.exists(file)) files.remove(file);
+      if (uri) {
+        try {
+          const left = new File(uri);
+          if (left.exists) left.delete();
+        } catch {
+          // nothing to clean up
+        }
       }
+      files.removeMeta(id);
+      await storeRef.current?.remove(id);
+    } finally {
+      own(id, false);
+      await refresh();
     }
-    files.removeMeta(id);
-    await storeRef.current?.remove(id);
-    await refresh();
-  }, [files, refresh]);
+  }, [files, own, refresh]);
 
   const value: Diary = {
     ready,
@@ -163,6 +191,7 @@ export function DiaryProvider({ children }: { children: ReactNode }) {
     revision,
     bump: () => setRevision((r) => r + 1),
     queue,
+    recording,
     recordingStarted,
     recordingFinished,
     recordingDiscarded,

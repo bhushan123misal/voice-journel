@@ -5,7 +5,7 @@ TypeScript, development build. Four screens:
 
 | Screen | What it does |
 |---|---|
-| Record | Hold to record, release to stop. Double-tap to keep recording hands-free, then tap to stop. Shows how many clips are waiting to upload. |
+| Record | Hold to record, release to stop. Double-tap to keep recording hands-free, then tap to stop. A recording goes on while another tab is open; Play in a note waits until it stops. Shows how many clips are waiting to upload. |
 | Notes | Notes by day, newest day first, each day in order. Clips still on the phone are in the list too. Pull to refresh; older days load as you scroll. |
 | Note detail | Play the audio, correct the text, delete the note, or retry a failed transcription. For a clip still on the phone: send it again or discard it. |
 | Settings | The server address and token (kept in the iOS keychain), a connection test, and the clips the server refused. |
@@ -19,16 +19,22 @@ TypeScript, development build. Four screens:
    stops by itself at 30 minutes.
 2. Recording stops: the row gets the length and joins the queue.
 3. The queue sends one clip at a time, oldest first, with iOS's background transfer.
-   - 201 or 200: the server has it. The row goes, then the file.
+   - 201 or 200, with this clip's note in the answer: the server has it. The row
+     goes, then the file. A 201 or 200 about anything else counts as no answer.
    - 400, 409, 413, 415 or 422: the clip is parked. The file stays, Settings lists
      it, and the next clip goes.
    - Anything else: it tries again after 5 s, 10 s, 20 s … up to 5 minutes, and never
      gives up. A clip waiting for a retry holds back the clips behind it, so they
      arrive in order. 401, 403 and 404 also show a warning about the settings.
+   - An upload with no answer after 2 minutes plus 1 minute per MB (about 9 minutes
+     for a 30-minute clip) is stopped and counts as no answer. Saving a new address
+     or token stops an upload still waiting, and the clip goes again at once.
 4. At every launch the rows and files are compared: a file without a row gets one
    again, with its real time and zone from `<id>.json` (or parked for me to check, if
    that file is gone too); a row without a file is flagged; and a recording cut off
-   by the app stopping is queued.
+   by the app stopping is queued, or flagged if its file is not in the clips folder
+   (Expo Go records elsewhere). Such a recording is also looked for whenever the app
+   comes back to the front.
 
 The queue runs after each recording, when the app starts, and when it comes back to
 the front. iOS runs no timers for a suspended app, so retry delays only count while

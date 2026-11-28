@@ -6,7 +6,7 @@ export type Fix =
   /** A file with no row: give it a row, so it is uploaded. */
   | { kind: 'add'; clip: Clip }
   /** A row whose file is gone: flag it, so I can see it. */
-  | { kind: 'flag-missing'; id: string }
+  | { kind: 'flag-missing'; id: string; reason?: string }
   /** The app stopped while recording: queue what was saved. */
   | { kind: 'queue-interrupted'; id: string; durationMs: number }
   /** Too short to keep (under 500 ms). Remove the row and any file. */
@@ -19,15 +19,32 @@ function estimatedMs(size: number): number {
 }
 
 /**
+ * A 'recording' row that no recorder owns any more: the app, or the recorder, stopped
+ * during the clip. What was saved is queued, and a clip under 500 ms is dropped.
+ */
+export function recordingFix(row: Clip, file: ClipFileInfo | undefined,
+                             meta: ClipMeta | null): Fix {
+  if (!file && meta) {
+    // Its details show recording started. Expo Go records outside the clips folder, so
+    // no file here does not mean nothing was recorded: flag it, do not drop it.
+    return { kind: 'flag-missing', id: row.id,
+             reason: 'The app stopped while recording, and the file is not in the clips folder.' };
+  }
+  const ms = file ? estimatedMs(file.size) : 0;
+  if (ms < MIN_CLIP_MS) return { kind: 'drop', id: row.id, file: file ? row.file : null };
+  return { kind: 'queue-interrupted', id: row.id, durationMs: ms };
+}
+
+/**
  * Compares the queue rows with the files in the clips folder (implementation plan,
- * step 3.4). `recordingNow` is the id being recorded at this moment, if any.
+ * step 3.4). `recordingNow` holds the ids being recorded or saved at this moment.
  */
 export function reconcile(
   rows: Clip[],
   files: ClipFileInfo[],
   timeZone: string,
   now: number,
-  recordingNow: string | null = null,
+  recordingNow: ReadonlySet<string> = new Set(),
   metaFor: (id: string) => ClipMeta | null = () => null,
 ): Fix[] {
   const fixes: Fix[] = [];
@@ -35,20 +52,18 @@ export function reconcile(
   const known = new Set(rows.map((r) => r.file));
 
   for (const row of rows) {
-    if (row.id === recordingNow) continue;
+    if (recordingNow.has(row.id)) continue;
     const file = byName.get(row.file);
     if (row.state === 'recording') {
-      const ms = file ? estimatedMs(file.size) : 0;
-      if (ms < MIN_CLIP_MS) fixes.push({ kind: 'drop', id: row.id, file: file ? row.file : null });
-      else fixes.push({ kind: 'queue-interrupted', id: row.id, durationMs: ms });
+      fixes.push(recordingFix(row, file, metaFor(row.id)));
     } else if (!file && row.state !== 'missing') {
       fixes.push({ kind: 'flag-missing', id: row.id });
     }
   }
 
   for (const file of files) {
-    if (known.has(file.name) || file.name === `${recordingNow}.m4a`) continue;
     const id = file.name.replace(/\.m4a$/, '');
+    if (known.has(file.name) || recordingNow.has(id)) continue;
     if (!UUID.test(id) || !file.name.endsWith('.m4a')) continue;
     const durationMs = estimatedMs(file.size);
     if (durationMs < MIN_CLIP_MS) {

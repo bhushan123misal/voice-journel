@@ -8,7 +8,7 @@ const ID = '6a5550bc-f704-4370-bed1-727524d1fb03';
 it('a file without a row keeps its real time and zone from the details beside it', () => {
   const meta = { startedAt: '2026-11-21T18:00:00.000Z', timeZone: 'America/New_York' };
   const fixes = reconcile([], [{ name: `${ID}.m4a`, size: 40_000, modifiedAt: NOW }],
-                          'Europe/London', NOW, null, (id) => (id === ID ? meta : null));
+                          'Europe/London', NOW, new Set(), (id) => (id === ID ? meta : null));
   expect(fixes).toEqual([{
     kind: 'add',
     clip: expect.objectContaining({ id: ID, state: 'queued', durationMs: 10_000, ...meta }),
@@ -53,10 +53,22 @@ it('a recording cut off by the app stopping is queued, or dropped when too short
 
 it('the clip being recorded right now is not touched, row or file', () => {
   const live = makeClip({ state: 'recording' });
-  expect(reconcile([live], [], 'UTC', NOW, live.id)).toEqual([]);
+  expect(reconcile([live], [], 'UTC', NOW, new Set([live.id]))).toEqual([]);
   // Even when its file is seen without the row.
-  expect(reconcile([], [{ name: `${ID}.m4a`, size: 40_000, modifiedAt: NOW }], 'UTC', NOW, ID))
-    .toEqual([]);
+  expect(reconcile([], [{ name: `${ID}.m4a`, size: 40_000, modifiedAt: NOW }], 'UTC', NOW,
+                   new Set([ID]))).toEqual([]);
+});
+
+it('a cut-off recording whose file is not in the clips folder is flagged, not dropped, when it really started', () => {
+  // Expo Go records outside the clips folder, so the file may be elsewhere.
+  const started = makeClip({ state: 'recording', durationMs: 0 });
+  const meta = { startedAt: started.startedAt, timeZone: started.timeZone };
+  expect(reconcile([started], [], 'UTC', NOW, new Set(),
+                   (id) => (id === started.id ? meta : null))).toEqual([{
+    kind: 'flag-missing', id: started.id, reason: expect.stringMatching(/stopped while recording/),
+  }]);
+  // Without its details nothing shows it ever started: the row goes.
+  expect(reconcile([started], [], 'UTC', NOW)).toEqual([{ kind: 'drop', id: started.id, file: null }]);
 });
 
 it('details left behind by a clip that is gone are removed at launch', async () => {
@@ -79,7 +91,7 @@ it('the queue applies the fixes, and the recovered clip is sent', async () => {
   const sent: string[] = [];
   const queue = new UploadQueue(store, files, async (clip) => {
     sent.push(clip.id);
-    return { status: 200, body: '' };
+    return { status: 200, body: JSON.stringify({ id: clip.id }) };
   }, {}, () => NOW);
   files.add(`${ID}.m4a`, 40_000, NOW);
   await files.writeMeta(ID, { startedAt: new Date(NOW - 10_000).toISOString(), timeZone: 'UTC' });

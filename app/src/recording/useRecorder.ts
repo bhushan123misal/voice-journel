@@ -1,5 +1,6 @@
 import {
   AudioQuality,
+  type AudioRecorder,
   IOSOutputFormat,
   RecordingOptions,
   requestRecordingPermissionsAsync,
@@ -39,6 +40,15 @@ const DOUBLE_TAP_MS = 350;
 const INTERRUPTION_MS = 1_500;
 
 export type Phase = 'idle' | 'starting' | 'holding' | 'tapped' | 'locked' | 'stopping';
+
+/** Where the recorder put its file. A recorder already released may throw. */
+function uriOf(recorder: AudioRecorder): string | null {
+  try {
+    return recorder.uri ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export type NewClip = { id: string; file: string; startedAt: string; timeZone: string };
 
@@ -83,6 +93,7 @@ export function useRecorder(callbacks: RecorderCallbacks) {
     if (tapTimer.current) clearTimeout(tapTimer.current);
     // iOS reports 0 after the stop, so the length is read first (step 3.3).
     const durationMs = Math.max(recorder.getStatus().durationMillis, lastDuration.current);
+    const startUri = uriOf(recorder);
     try {
       await recorder.stop();
     } catch {
@@ -91,7 +102,7 @@ export function useRecorder(callbacks: RecorderCallbacks) {
     await setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false })
       .catch(() => undefined);
     // Where the file really is. Expo Go, for one, keeps its own documents folder.
-    const uri = recorder.uri ?? null;
+    const uri = uriOf(recorder) ?? startUri;
     clipRef.current = null;
     lastDuration.current = 0;
     setPhase('idle');
@@ -193,8 +204,15 @@ export function useRecorder(callbacks: RecorderCallbacks) {
     return () => clearTimeout(timer);
   }, [state.isRecording, state.durationMillis, finish]);
 
+  // If the screen goes away during a clip, the clip is still saved. The recorder is
+  // released only after this cleanup, so it can still be stopped here.
+  const finishRef = useRef(finish);
+  useEffect(() => {
+    finishRef.current = finish;
+  });
   useEffect(() => () => {
     if (tapTimer.current) clearTimeout(tapTimer.current);
+    void finishRef.current();
   }, []);
 
   return {

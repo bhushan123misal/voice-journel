@@ -129,9 +129,10 @@ export function audioSource(settings: ServerSettings, id: string) {
 /**
  * Sends one clip with iOS's background transfer (implementation plan, step 3.5). It
  * resolves for every HTTP answer, error statuses included, and rejects only when no
- * answer came back.
+ * answer came back. Aborting `signal` cancels the transfer; the queue sets the limit.
  */
-export async function uploadClip(settings: ServerSettings, clip: Clip): Promise<UploadAnswer> {
+export async function uploadClip(settings: ServerSettings, clip: Clip,
+                                 signal?: AbortSignal): Promise<UploadAnswer> {
   const result = await clipFile(clip.file).upload(`${base(settings)}/notes`, {
     httpMethod: 'POST',
     uploadType: UploadType.MULTIPART,
@@ -145,6 +146,7 @@ export async function uploadClip(settings: ServerSettings, clip: Clip): Promise<
       duration_ms: String(clip.durationMs),
     },
     sessionType: 'background',
+    signal,
   });
   return { status: result.status, body: result.body };
 }

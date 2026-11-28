@@ -15,6 +15,7 @@ function setup(answers: (number | null)[]) {
       sent.push(clip.id);
       const status = answers.length ? answers.shift()! : 201;
       if (status === null) throw new Error('offline');
+      if (status === 200 || status === 201) return { status, body: JSON.stringify({ id: clip.id }) };
       return { status, body: status === 422 ? '{"detail":"bad"}' : '{}' };
     },
     { settingsWarning: (m) => warnings.push(m) },
@@ -108,12 +109,12 @@ it('only one upload runs at a time, and a second run call is not lost', async ()
   const files = new MemoryFiles();
   let inFlight = 0;
   let most = 0;
-  const queue = new UploadQueue(store, files, async () => {
+  const queue = new UploadQueue(store, files, async (clip) => {
     inFlight += 1;
     most = Math.max(most, inFlight);
     await new Promise((r) => setTimeout(r, 5));
     inFlight -= 1;
-    return { status: 201, body: '' };
+    return { status: 201, body: JSON.stringify({ id: clip.id }) };
   });
   const a = makeClip();
   await store.insert(a);
@@ -160,4 +161,129 @@ it('discard never throws away a clip that is still waiting to be sent', async ()
   await queue.discard(clip.id);
   expect(store.rows.has(clip.id)).toBe(true);
   expect(files.exists(clip.file)).toBe(true);
+});
+
+describe('an upload that never answers', () => {
+  function hanging() {
+    const store = new MemoryStore();
+    const files = new MemoryFiles();
+    const signals: AbortSignal[] = [];
+    let now = 1_000_000;
+    let hang = 1;
+    const queue = new UploadQueue(store, files, (clip, signal) => {
+      signals.push(signal);
+      if (hang > 0) {
+        hang -= 1;
+        return new Promise<UploadAnswer>(() => undefined);
+      }
+      return Promise.resolve({ status: 201, body: JSON.stringify({ id: clip.id }) });
+    }, {}, () => now);
+    return { store, files, signals, queue, advance: (ms: number) => { now += ms; } };
+  }
+
+  it('is given up at its deadline and counted as no answer: the clip stays and goes again', async () => {
+    jest.useFakeTimers();
+    const { store, files, signals, queue, advance } = hanging();
+    const clip = makeClip();
+    await store.insert(clip);
+    files.add(clip.file, 2_000_000);
+    const running = queue.run();
+    // 2 minutes plus 1 minute per MB: 4 minutes for 2 MB.
+    await jest.advanceTimersByTimeAsync(4 * 60_000 - 1);
+    expect(signals[0]!.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await running;
+    expect(signals[0]!.aborted).toBe(true);
+    expect(store.rows.get(clip.id)).toMatchObject({
+      state: 'queued', attempts: 1, lastError: 'No answer: Stopped after 4 minutes.' });
+    expect(files.exists(clip.file)).toBe(true);
+
+    advance(5_000);
+    await queue.run();
+    expect(store.rows.size).toBe(0);
+  });
+
+  it('is given up at once when the settings change, and the clip is sent again at once', async () => {
+    jest.useFakeTimers();
+    const { store, files, signals, queue } = hanging();
+    const clip = makeClip();
+    await store.insert(clip);
+    files.add(clip.file);
+    const running = queue.run();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(signals).toHaveLength(1);
+    queue.abortUpload('Stopped for the new settings.');
+    void queue.wakeUp();
+    await running;
+    expect(signals[0]!.aborted).toBe(true);
+    expect(signals).toHaveLength(2);
+    expect(store.rows.size).toBe(0);
+    expect(files.exists(clip.file)).toBe(false);
+  });
+});
+
+describe('a 201 or 200 that is not about this clip', () => {
+  it.each([
+    [201, JSON.stringify({ id: '00000000-0000-4000-8000-ffffffffffff' })],
+    [200, '<html>Sign in to the Wi-Fi</html>'],
+    [201, ''],
+  ])('%i with %s is no answer: the clip is kept and sent again', async (status, body) => {
+    jest.useFakeTimers();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const store = new MemoryStore();
+    const files = new MemoryFiles();
+    const queue = new UploadQueue(store, files, async () => ({ status, body }), {}, () => 1_000);
+    const clip = makeClip();
+    await store.insert(clip);
+    files.add(clip.file);
+    await queue.run();
+    expect(store.rows.get(clip.id)).toMatchObject({
+      state: 'queued', attempts: 1, lastError: expect.stringMatching(/not about this clip/) });
+    expect(files.exists(clip.file)).toBe(true);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(clip.id));
+    warn.mockRestore();
+  });
+});
+
+describe('recoverRecordings: a recording no recorder owns any more', () => {
+  it('is queued when the app comes back, with its length guessed from the file', async () => {
+    const { queue, store, files } = setup([]);
+    const left = makeClip({ state: 'recording', durationMs: 0 });
+    await store.insert(left);
+    files.add(left.file, 12_000);
+    expect(await queue.recoverRecordings(() => new Set())).toBe(1);
+    expect(store.rows.get(left.id)).toMatchObject({ state: 'queued', durationMs: 3_000 });
+  });
+
+  it('leaves alone a clip a recorder owns, also one that starts or ends meanwhile', async () => {
+    const { queue, store, files } = setup([]);
+    const live = makeClip({ state: 'recording', durationMs: 0 });
+    const ending = makeClip({ state: 'recording', durationMs: 0 });
+    const starting = makeClip({ state: 'recording', durationMs: 0 });
+    for (const clip of [live, ending, starting]) {
+      await store.insert(clip);
+      files.add(clip.file);
+    }
+    const calls = [new Set([live.id, ending.id]), new Set([live.id, starting.id])];
+    expect(await queue.recoverRecordings(() => calls.shift()!)).toBe(0);
+    expect([...store.rows.values()].map((c) => c.state)).toEqual(['recording', 'recording', 'recording']);
+  });
+
+  it('flags one whose file is elsewhere, drops one too short, and leaves other clips alone', async () => {
+    const { queue, store, files } = setup([]);
+    const elsewhere = makeClip({ state: 'recording', durationMs: 0 });
+    await store.insert(elsewhere);
+    await files.writeMeta(elsewhere.id, { startedAt: elsewhere.startedAt, timeZone: 'UTC' });
+    const short = makeClip({ state: 'recording', durationMs: 0 });
+    await store.insert(short);
+    files.add(short.file, 400);
+    const waiting = makeClip();
+    await store.insert(waiting);
+    expect(await queue.recoverRecordings(() => new Set())).toBe(2);
+    expect(store.rows.get(elsewhere.id)).toMatchObject({
+      state: 'missing', lastError: expect.stringMatching(/stopped while recording/) });
+    expect(store.rows.has(short.id)).toBe(false);
+    expect(files.exists(short.file)).toBe(false);
+    expect(store.rows.get(waiting.id)).toMatchObject({ state: 'queued' });
+  });
 });

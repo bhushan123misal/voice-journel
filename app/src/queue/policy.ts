@@ -36,6 +36,33 @@ export function retryDelay(failures: number): number {
   return Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** Math.min(steps, 20));
 }
 
+/**
+ * How long one upload may take before the queue gives up on it and tries again: 2
+ * minutes, plus 1 minute per MB. A 30-minute clip is about 7 MB, so about 9 minutes,
+ * which a link of about 17 KB/s still manages. Without a limit, iOS's background
+ * transfer waits up to 7 days for a server it cannot reach, and the queue with it.
+ */
+export const UPLOAD_BASE_MS = 2 * 60_000;
+export const UPLOAD_PER_MB_MS = 60_000;
+
+export function uploadDeadlineMs(bytes: number): number {
+  return UPLOAD_BASE_MS + Math.ceil((Math.max(0, bytes) / 1_000_000) * UPLOAD_PER_MB_MS);
+}
+
+/**
+ * Whether a 201 or 200 is really the server's answer about this clip: its body is the
+ * note, with the clip's id (SPEC 4.1, server/diary/api/app.py note_out). Anything else
+ * answered, such as a Wi-Fi login page, and the clip must not be deleted.
+ */
+export function answerIsFor(body: string, id: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return !!parsed && typeof parsed === 'object' && (parsed as { id?: unknown }).id === id;
+  } catch {
+    return false;
+  }
+}
+
 /** The server's "detail" text from a JSON error body, if there is one. */
 export function errorDetail(body: string): string {
   try {
