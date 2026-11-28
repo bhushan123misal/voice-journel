@@ -39,13 +39,13 @@ section 9 and change 25).
 
 ### Tools on my laptop
 
-Checked on 2026-11-22 (Apple Silicon Mac).
+Checked on 2026-11-29 (Apple Silicon Mac).
 
 | Tool | Status | Needed for |
 |---|---|---|
 | git, Python, uv, Xcode command line tools | Installed | Everything |
-| Docker (Docker Desktop or similar) | Missing | Phase 1: running the server locally |
-| Node.js 22.13 or later | Missing | Phase 3: the Expo app |
+| Docker (OrbStack) | Installed | Phase 1: running the server locally |
+| Node.js 24 and CocoaPods (Homebrew `node@24`, `cocoapods`) | Installed 2026-11-29 | Phase 3: the Expo app and its iOS build |
 | Xcode 26.4 or later (the full app) | Missing | Phase 3: building the app on my laptop |
 
 ## Repository layout
@@ -451,8 +451,8 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
   Phase 3).
 - 5.2: `deploy/monitor.sh` has every check listed above and exits 1 with one line per
   problem. Tested against the laptop's containers: a stopped worker, a failed backup
-  and an unreachable server are each reported. What sends the email is still open
-  (SPEC 10.1), so nothing is scheduled.
+  and an unreachable server are each reported. Since 2026-11-23 (SPEC 10.1),
+  `.github/workflows/monitor.yml` runs it every two hours once `MONITOR_URL` is set.
 - 5.3: not built. The plan says to ask first where the file lives and how I edit it.
 - 5.4: `server/diary/core/ratelimit.py`, one bucket per client address (the last
   `X-Forwarded-For` entry, which Caddy sets), 120 requests a minute by default
