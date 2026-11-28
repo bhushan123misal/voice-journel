@@ -372,3 +372,21 @@ def test_healthz_reports_the_last_backup_and_the_disk(client, settings):
 
     settings.backup_status_path.write_text("garbage")
     assert client.get("/v1/healthz").json()["backup_ok"] is None
+
+
+def test_the_disk_counts_as_full_when_its_files_run_out(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from diary.api import app as api
+
+    def statvfs(blocks_free, files_free):
+        return lambda path: SimpleNamespace(f_blocks=1000, f_bfree=blocks_free,
+                                            f_bavail=blocks_free, f_files=100,
+                                            f_ffree=files_free)
+    monkeypatch.setattr(api.os, "statvfs", statvfs(900, 3))
+    assert api.disk_used_pct(tmp_path) == 97  # space left, but almost no inodes
+    monkeypatch.setattr(api.os, "statvfs", statvfs(50, 90))
+    assert api.disk_used_pct(tmp_path) == 95
+    monkeypatch.setattr(api.os, "statvfs", lambda path: SimpleNamespace(
+        f_blocks=1000, f_bfree=500, f_bavail=500, f_files=0, f_ffree=0))
+    assert api.disk_used_pct(tmp_path) == 50  # no fixed inode count

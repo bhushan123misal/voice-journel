@@ -38,6 +38,38 @@ def test_a_burst_is_cut_off_and_the_bucket_refills_over_a_minute():
     assert all(limiter.check("phone") == 0 for _ in range(60))
 
 
+def test_an_hourly_limit_refills_over_an_hour():
+    clock = Clock()
+    limiter = RateLimiter(10, clock, window_s=3600)
+    assert all(limiter.check("x") == 0 for _ in range(10))
+    assert 359 < limiter.check("x") <= 360
+    clock.now += 360
+    assert limiter.check("x") == 0
+    assert limiter.check("x") > 0
+
+
+def test_a_limit_can_cover_only_some_paths():
+    from diary.core.ratelimit import RateLimit
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(scope["path"])
+    limit = RateLimit(app, per_hour=1, only=frozenset({"/register"}), clock=Clock())
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    async def go():
+        for path in ["/register", "/register", "/mcp", "/mcp"]:
+            await limit({"type": "http", "path": path, "headers": [], "client": ("a", 1)},
+                        None, send)
+    import asyncio
+    asyncio.run(go())
+    assert seen == ["/register", "/mcp", "/mcp"]
+    assert sent[0]["status"] == 429
+
+
 def test_each_client_has_its_own_bucket():
     limiter = RateLimiter(2, Clock())
     assert limiter.check("a") == 0 and limiter.check("a") == 0

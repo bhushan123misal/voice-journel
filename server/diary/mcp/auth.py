@@ -10,6 +10,7 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,15 @@ CLIENT_REDIRECTS = [
     "http://localhost:*",
     "http://127.0.0.1:*",
 ]
+# Claude names itself with a client ID that is a URL on claude.ai (SPEC 4.4, step 3),
+# which the MCP server fetches. Any other URL is refused before anything is fetched, so
+# nobody can make the server request addresses of their choice (SPEC 6: its only
+# outbound connections are GitHub and Claude).
+CLIENT_ID_HOSTS = ("claude.ai", "claude.com")
+_HOST_NAME = re.compile(r"[a-z0-9.-]+")
+# Open client registration writes a record that never expires. Claude uses its URL
+# client ID instead, so a few registrations an hour per address are plenty.
+REGISTRATIONS_PER_HOUR = 10
 # Enough to read the account's user ID. FastMCP's default, "user", could also change
 # the profile.
 GITHUB_SCOPES = ["read:user"]
@@ -99,12 +109,42 @@ def load_mcp_settings(env: Mapping[str, str] | None = None) -> McpSettings:
     )
 
 
+def is_claude_client_id(client_id: str) -> bool:
+    """A URL client ID on claude.ai or claude.com, written plainly: https, no user part,
+    no backslash, the normal port."""
+    if "\\" in client_id or any(ch.isspace() for ch in client_id):
+        return False
+    parsed = urlparse(client_id)
+    host = parsed.hostname or ""
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme != "https" or "@" in parsed.netloc or port not in (None, 443):
+        return False
+    if not _HOST_NAME.fullmatch(host):
+        return False
+    return any(host == name or host.endswith("." + name) for name in CLIENT_ID_HOSTS)
+
+
 class OneAccountGitHubProvider(GitHubProvider):
     """GitHubProvider that refuses every token not belonging to one GitHub account."""
 
-    def __init__(self, *, allowed_user_id: str, **kwargs) -> None:
+    def __init__(self, *, allowed_user_id: str, state_files: FileTreeStore | None = None,
+                 **kwargs) -> None:
         super().__init__(**kwargs)
         self._allowed_user_id = allowed_user_id
+        if state_files is not None:
+            # FastMCP removes expired sign-in state (unfinished sign-ins, old tokens) at
+            # most hourly, but only from a store it made itself. Ours is handed to that
+            # same cleanup, so the state folder cannot fill the disk.
+            self._default_file_store = state_files
+
+    async def get_client(self, client_id: str):  # type: ignore[override]
+        if "://" in client_id and not is_claude_client_id(client_id):
+            log.warning("refused the client ID %r", client_id[:200])
+            return None
+        return await super().get_client(client_id)
 
     async def load_access_token(self, token: str) -> AccessToken | None:  # type: ignore[override]
         access = await super().load_access_token(token)
@@ -117,35 +157,41 @@ class OneAccountGitHubProvider(GitHubProvider):
         return access
 
 
-def sign_in_store(settings: McpSettings) -> FernetEncryptionWrapper:
-    """FastMCP's sign-in state, encrypted, on the MCP container's private volume.
+def sign_in_files(settings: McpSettings) -> FileTreeStore:
+    """FastMCP's sign-in state, on the MCP container's private volume.
 
     It keeps the tokens FastMCP has issued and GitHub's token, so a restart does not
     make Claude sign in again (implementation plan, step 2.3).
     """
     folder = settings.state_dir / "oauth"
     folder.mkdir(parents=True, exist_ok=True)
-    store = FileTreeStore(
+    return FileTreeStore(
         data_directory=folder,
         key_sanitization_strategy=FileTreeV1KeySanitizationStrategy(folder),
         collection_sanitization_strategy=FileTreeV1CollectionSanitizationStrategy(folder),
     )
+
+
+def sign_in_store(settings: McpSettings, files: FileTreeStore) -> FernetEncryptionWrapper:
+    """The same files, encrypted with STORAGE_ENCRYPTION_KEY."""
     key = derive_jwt_key(high_entropy_material=settings.storage_encryption_key,
                          salt="diary-mcp-sign-in-store")
-    return FernetEncryptionWrapper(key_value=store, fernet=Fernet(key=key),
+    return FernetEncryptionWrapper(key_value=files, fernet=Fernet(key=key),
                                    raise_on_decryption_error=False)
 
 
 def build_auth(settings: McpSettings) -> OneAccountGitHubProvider:
+    files = sign_in_files(settings)
     return OneAccountGitHubProvider(
         allowed_user_id=settings.allowed_github_user_id,
+        state_files=files,
         client_id=settings.github_client_id,
         client_secret=settings.github_client_secret,
         base_url=settings.base_url,
         required_scopes=GITHUB_SCOPES,
         cache_ttl_seconds=ACCOUNT_CHECK_SECONDS,
         allowed_client_redirect_uris=CLIENT_REDIRECTS,
-        client_storage=sign_in_store(settings),
+        client_storage=sign_in_store(settings, files),
         jwt_signing_key=settings.jwt_signing_key,
         require_authorization_consent=True,
     )

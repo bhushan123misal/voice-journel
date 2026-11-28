@@ -93,4 +93,26 @@ grep -q '^failed .* copying the database' "$WORK/data/backup.status" ||
   fail "backup.status says: $(cat "$WORK/data/backup.status")"
 ok "a failed backup is recorded: $(cat "$WORK/data/backup.status")"
 
+# After a restore, deploy/.env points Compose at the new folder. The backup must follow
+# it. A copy of the script sits next to its own .env, so the real deploy/ is untouched.
+mkdir -p "$WORK/deploy-copy" "$WORK/data-2"
+cp "$DEPLOY/backup.sh" "$WORK/deploy-copy/"
+cp -R "$WORK/data/db" "$WORK/data/audio" "$WORK/data-2/"
+for line in "DATA_DIR=../data-2" "DATA_DIR=\"$WORK/data-2\"" "DATA_DIR=$WORK/data-2   # restored"; do
+  printf 'COMPOSE_PROJECT_NAME=diary\n%s\n' "$line" > "$WORK/deploy-copy/.env"
+  rm -f "$WORK/data-2/backup.status"
+  (unset DATA_DIR; BACKUP_ENV="$WORK/backup.env" "$WORK/deploy-copy/backup.sh" > /dev/null) ||
+    fail "the backup failed with $line in .env"
+  grep -q '^ok ' "$WORK/data-2/backup.status" 2>/dev/null ||
+    fail "with $line in .env, the backup did not use data-2"
+done
+ok "the backup follows DATA_DIR in deploy/.env (relative, quoted, with a comment)"
+
+printf 'DATA_DIR=%s\n' "$WORK/gone" > "$WORK/deploy-copy/.env"
+if (unset DATA_DIR; BACKUP_ENV="$WORK/backup.env" "$WORK/deploy-copy/backup.sh" > "$WORK/gone.log" 2>&1); then
+  fail "a missing data folder was not noticed"
+fi
+grep -q 'does not exist' "$WORK/gone.log" || fail "unexpected: $(cat "$WORK/gone.log")"
+ok "a missing data folder is reported"
+
 printf '\nAll backup checks passed.\n'
