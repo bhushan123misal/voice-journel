@@ -101,6 +101,16 @@ def test_one_ipv6_block_counts_as_one_client():
     assert a == client_key(scope("2001:db8:1:2:ffff:ffff:ffff:ffff")) == "2001:db8:1:2::/64"
     assert client_key(scope("2001:db8:1:3::1")) != a
     assert client_key(scope("not:an:address")) == "not:an:address"
+    # An IPv4 client written as IPv6 is still its own client.
+    assert client_key(scope("::ffff:198.51.100.7")) == "198.51.100.7"
+    assert client_key(scope("::ffff:198.51.100.8")) == "198.51.100.8"
+
+
+def test_several_forwarded_lines_count_as_one_list():
+    headers = [(b"x-forwarded-for", b"10.0.0.1, 10.0.0.2"), (b"x-forwarded-for", b"203.0.113.9")]
+    assert client_key({"headers": headers, "client": None}) == "203.0.113.9"
+    empty_last = [(b"x-forwarded-for", b"203.0.113.9"), (b"x-forwarded-for", b" ")]
+    assert client_key({"headers": empty_last, "client": None}) == "203.0.113.9"
 
 
 def test_the_api_answers_429_with_retry_after_and_keeps_healthz_open(settings, conn):

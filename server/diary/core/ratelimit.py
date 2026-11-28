@@ -68,23 +68,28 @@ class RateLimiter:
 
 def client_key(scope: Scope) -> str:
     """The client's address. Behind Caddy that is the last X-Forwarded-For entry, which
-    Caddy sets itself; a client cannot choose it. An IPv6 client usually has a whole /64
-    to pick addresses from, so the /64 counts as one client."""
-    address = None
-    for name, value in scope.get("headers") or []:
-        if name == b"x-forwarded-for":
-            last = value.decode("latin-1").split(",")[-1].strip()
-            if last:
-                address = last
-    if address is None:
+    Caddy sets itself; a client cannot choose it. Several header lines count as one
+    list, in order (RFC 9110), so the last entry overall is the one a proxy added. An IPv6
+    client usually has a whole /64 to pick addresses from, so the /64 counts as one
+    client; an IPv4 address written as IPv6 (::ffff:a.b.c.d) stays that IPv4 address."""
+    entries = [entry.strip()
+               for name, value in scope.get("headers") or [] if name == b"x-forwarded-for"
+               for entry in value.decode("latin-1").split(",")]
+    entries = [entry for entry in entries if entry]
+    if entries:
+        address = entries[-1]
+    else:
         client = scope.get("client")
         address = client[0] if client else "unknown"
-    if ":" in address:
-        try:
-            return str(ipaddress.ip_network(f"{address}/64", strict=False))
-        except ValueError:
-            pass
-    return address
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 class RateLimit:
