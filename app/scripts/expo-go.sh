@@ -25,7 +25,7 @@ if command -v npx > /dev/null; then
     logout|whoami) exec npx expo "$1" ;;
   esac
   [ -n "$LAN_IP" ] || { echo "No Wi-Fi address found. Set LAN_IP=<the Mac's address>."; exit 1; }
-  [ -f node_modules/.package-lock.json ] || npm ci --no-audit --no-fund
+  [ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --no-audit --no-fund
   REACT_NATIVE_PACKAGER_HOSTNAME="$LAN_IP" exec npx expo start --go --lan
 fi
 
@@ -46,5 +46,5 @@ case "${1:-}" in
 esac
 [ -n "$LAN_IP" ] || { echo "No Wi-Fi address found. Set LAN_IP=<the Mac's address>."; exit 1; }
 exec "${DOCKER[@]}" -p "$LAN_IP:8081:8081" -e REACT_NATIVE_PACKAGER_HOSTNAME="$LAN_IP" \
-  node:24-trixie-slim sh -c '[ -f node_modules/.package-lock.json ] || npm ci --no-audit --no-fund
+  node:24-trixie-slim sh -c '[ node_modules/.package-lock.json -nt package-lock.json ] || npm ci --no-audit --no-fund
     npx expo start --go --lan'
