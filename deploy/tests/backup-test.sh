@@ -99,7 +99,8 @@ mkdir -p "$WORK/deploy-copy" "$WORK/data-2"
 cp "$DEPLOY/backup.sh" "$WORK/deploy-copy/"
 cp -R "$WORK/data/db" "$WORK/data/audio" "$WORK/data-2/"
 for line in "DATA_DIR=../data-2" "DATA_DIR=\"$WORK/data-2\"" "DATA_DIR=$WORK/data-2   # restored" \
-            "DATA_DIR=\"$WORK/data-2\"  # restored" "DATA_DIR='../data-2'"; do
+            "DATA_DIR=\"$WORK/data-2\"  # restored" "DATA_DIR='../data-2'" \
+            "export DATA_DIR=../data-2"; do
   printf 'COMPOSE_PROJECT_NAME=diary\n%s\n' "$line" > "$WORK/deploy-copy/.env"
   rm -f "$WORK/data-2/backup.status"
   (unset DATA_DIR; BACKUP_ENV="$WORK/backup.env" "$WORK/deploy-copy/backup.sh" > /dev/null) ||
@@ -115,5 +116,12 @@ if (unset DATA_DIR; BACKUP_ENV="$WORK/backup.env" "$WORK/deploy-copy/backup.sh" 
 fi
 grep -q 'does not exist' "$WORK/gone.log" || fail "unexpected: $(cat "$WORK/gone.log")"
 ok "a missing data folder is reported"
+
+printf 'DATA_DIR=${HOME}/diary\n' > "$WORK/deploy-copy/.env"
+if (unset DATA_DIR; BACKUP_ENV="$WORK/backup.env" "$WORK/deploy-copy/backup.sh" > "$WORK/var.log" 2>&1); then
+  fail "a DATA_DIR with a variable was used"
+fi
+grep -q 'uses a variable' "$WORK/var.log" || fail "unexpected: $(cat "$WORK/var.log")"
+ok "a DATA_DIR with a variable is refused, not guessed"
 
 printf '\nAll backup checks passed.\n'

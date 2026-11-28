@@ -32,8 +32,12 @@ fi
 # where Compose reads it too (that is where a restored folder is switched on), else
 # deploy/data. As for Compose, a relative path there is relative to deploy/.
 if [ -z "${DATA_DIR:-}" ] && [ -f "$HERE/.env" ]; then
-  DATA_DIR="$(sed -n 's/^[[:space:]]*DATA_DIR[[:space:]]*=[[:space:]]*//p' "$HERE/.env" |
-    tail -n 1 | tr -d '\r')"
+  DATA_DIR="$(sed -n 's/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}DATA_DIR[[:space:]]*=[[:space:]]*//p' \
+    "$HERE/.env" | tail -n 1 | tr -d '\r')"
+  case "$DATA_DIR" in
+    *'$'*) echo "DATA_DIR in $HERE/.env uses a variable. Write the full path there." >&2
+           exit 1 ;;
+  esac
   # A quoted value ends at its closing quote; otherwise a " #" starts a comment.
   case "$DATA_DIR" in
     \"*) DATA_DIR="${DATA_DIR#\"}"; DATA_DIR="${DATA_DIR%%\"*}" ;;

@@ -94,6 +94,15 @@ def test_the_client_is_the_address_caddy_forwards():
     assert client_key(scope([])) == "172.20.0.2"
 
 
+def test_one_ipv6_block_counts_as_one_client():
+    def scope(address):
+        return {"headers": [(b"x-forwarded-for", address.encode())], "client": None}
+    a = client_key(scope("2001:db8:1:2::1"))
+    assert a == client_key(scope("2001:db8:1:2:ffff:ffff:ffff:ffff")) == "2001:db8:1:2::/64"
+    assert client_key(scope("2001:db8:1:3::1")) != a
+    assert client_key(scope("not:an:address")) == "not:an:address"
+
+
 def test_the_api_answers_429_with_retry_after_and_keeps_healthz_open(settings, conn):
     client = TestClient(create_app(replace(settings, rate_limit_per_minute=5)))
     with client:

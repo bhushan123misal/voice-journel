@@ -8,6 +8,7 @@ The phone's queue treats 429 as "try again later", so it recovers by itself.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import time
@@ -67,14 +68,23 @@ class RateLimiter:
 
 def client_key(scope: Scope) -> str:
     """The client's address. Behind Caddy that is the last X-Forwarded-For entry, which
-    Caddy sets itself; a client cannot choose it."""
+    Caddy sets itself; a client cannot choose it. An IPv6 client usually has a whole /64
+    to pick addresses from, so the /64 counts as one client."""
+    address = None
     for name, value in scope.get("headers") or []:
         if name == b"x-forwarded-for":
             last = value.decode("latin-1").split(",")[-1].strip()
             if last:
-                return last
-    client = scope.get("client")
-    return client[0] if client else "unknown"
+                address = last
+    if address is None:
+        client = scope.get("client")
+        address = client[0] if client else "unknown"
+    if ":" in address:
+        try:
+            return str(ipaddress.ip_network(f"{address}/64", strict=False))
+        except ValueError:
+            pass
+    return address
 
 
 class RateLimit:
