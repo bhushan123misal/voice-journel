@@ -63,14 +63,14 @@ it('plays audio with the token in a header', () => {
   });
 });
 
-it('uploads a clip in the background with the queue\'s abort signal', async () => {
+it('uploads a clip in the app\'s own session with the queue\'s abort signal', async () => {
   const upload = jest.spyOn(File.prototype, 'upload')
     .mockResolvedValue({ status: 201, body: '{}', headers: {} });
   const clip = makeClip();
   const controller = new AbortController();
   await expect(uploadClip(settings, clip, controller.signal)).resolves.toEqual({ status: 201, body: '{}' });
   expect(upload).toHaveBeenCalledWith('https://api.example.com/v1/notes', expect.objectContaining({
-    httpMethod: 'POST', fieldName: 'audio', sessionType: 'background', signal: controller.signal,
+    httpMethod: 'POST', fieldName: 'audio', sessionType: 'foreground', signal: controller.signal,
     parameters: expect.objectContaining({ id: clip.id }),
   }));
   upload.mockRestore();
