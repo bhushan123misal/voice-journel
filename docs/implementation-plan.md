@@ -327,7 +327,8 @@ The steps were checked on 2026-11-22 against the Expo SDK 58 documentation.
 
 - expo-file-system's background upload, multipart, with the bearer token. Always
   name the file field explicitly. The call returns normally for error statuses too,
-  so read the status code.
+  so read the status code. For now the upload runs in the app's own session, because
+  the background one crashes in expo-file-system 58.0.15 (SPEC 9, change 27).
 - Handle the answer exactly as in SPEC section 2.2: confirm, park, or retry.
 - One upload at a time, oldest first. Start the queue after each recording, when
   the app opens, and when the network returns.

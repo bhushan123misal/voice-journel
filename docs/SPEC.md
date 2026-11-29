@@ -63,7 +63,8 @@ It is single-user (just me) for now and may become a product later.
 - Records AAC in .m4a, mono, 16 kHz, 32 kbps. Minimum clip 500 ms, maximum 30 minutes.
 - On stop: moves the file to the documents directory, inserts a queue row
   (UUID v4 id, start time, IANA time zone, duration), then uploads.
-- Upload queue: one clip at a time, oldest first, background transfer.
+- Upload queue: one clip at a time, oldest first, background transfer. For now the
+  transfer runs in the app's own session instead (section 9, change 27).
   - **201 or 200:** the server has the clip. Only now is the local file deleted.
   - **400, 409, 413, 415 or 422:** the server will never accept this clip as it is.
     The app parks it: it keeps the file, marks the clip rejected, shows it to me, and
@@ -421,3 +422,10 @@ All agreed on 2026-11-22. "Was" quotes or summarises the brief.
     its disk. `/healthz` counts a disk as full when it runs
     out of space or of files. The nightly backup reads `DATA_DIR` from `deploy/.env`,
     as Compose does, so it follows a restored data folder.
+27. Decided on 2026-11-29, for now: uploads run in the app's own session instead of
+    iOS's background transfer. expo-file-system 58.0.15, the newest, crashes the app
+    on the first background-session upload (expo/expo#54360 and #54432), which the
+    first install on the iPhone hit. An upload cut off when the app leaves the
+    screen is sent again the next time it opens, and the server answers 200. Go back
+    to the background transfer once Expo ships a fix and an upload on the iPhone no
+    longer crashes. *Was:* background transfer.

@@ -18,7 +18,9 @@ TypeScript, development build. Four screens:
    `<documents>/ExpoAudio/<id>.m4a`. Clips under 500 ms are dropped, and recording
    stops by itself at 30 minutes.
 2. Recording stops: the row gets the length and joins the queue.
-3. The queue sends one clip at a time, oldest first, with iOS's background transfer.
+3. The queue sends one clip at a time, oldest first. For now it uses the app's own
+   connection, not iOS's background transfer: expo-file-system 58.0.15 crashes on
+   the first background upload (SPEC 9, change 27).
    - 201 or 200, with this clip's note in the answer: the server has it. The row
      goes, then the file. A 201 or 200 about anything else counts as no answer.
    - 400, 409, 413, 415 or 422: the clip is parked. The file stays, Settings lists
@@ -38,8 +40,8 @@ TypeScript, development build. Four screens:
 
 The queue runs after each recording, when the app starts, and when it comes back to
 the front. iOS runs no timers for a suspended app, so retry delays only count while
-the app is open. An upload already handed to iOS can finish in the background; if iOS
-ends the app first, the clip is sent again and the server answers 200.
+the app is open. An upload stops when iOS suspends the app; the clip is then sent
+again the next time it opens, and the server answers 200.
 
 ## Work on it
 

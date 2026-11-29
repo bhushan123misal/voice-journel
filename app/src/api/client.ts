@@ -127,9 +127,14 @@ export function audioSource(settings: ServerSettings, id: string) {
 }
 
 /**
- * Sends one clip with iOS's background transfer (implementation plan, step 3.5). It
- * resolves for every HTTP answer, error statuses included, and rejects only when no
- * answer came back. Aborting `signal` cancels the transfer; the queue sets the limit.
+ * Sends one clip (implementation plan, step 3.5). It resolves for every HTTP answer,
+ * error statuses included, and rejects only when no answer came back. Aborting
+ * `signal` cancels the transfer; the queue sets the limit.
+ *
+ * The transfer runs in the app's own session for now, not iOS's background transfer
+ * (SPEC section 9, change 27): expo-file-system 58.0.15 crashes the app on the first
+ * background-session upload (expo/expo#54360, #54432). Go back to 'background' once a
+ * fixed version is out and an upload on the iPhone no longer crashes.
  */
 export async function uploadClip(settings: ServerSettings, clip: Clip,
                                  signal?: AbortSignal): Promise<UploadAnswer> {
@@ -145,7 +150,7 @@ export async function uploadClip(settings: ServerSettings, clip: Clip,
       timezone: clip.timeZone,
       duration_ms: String(clip.durationMs),
     },
-    sessionType: 'background',
+    sessionType: 'foreground',
     signal,
   });
   return { status: result.status, body: result.body };
